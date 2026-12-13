@@ -1,0 +1,36 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+dist-gagg-ingest.zip
+*.apk
+*.aab
+# 题库包是 questions.jsonl 的可重建产物（public/ 下的需要保留给 App 构建）
+content/*.gagg
+
+# 调试与临时文件
+.shots/
+.dist-test/
+*.log
+
+# 题库素材（体积大，且多为临时截图）
+素材/
+
+# Android 构建产物（保留工程源码，产物由 npm run build && npx cap sync 重建）
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/capacitor.settings.gradle
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/app/src/main/assets/capacitor.js
+android/app/src/main/assets/cordova.js
+android/app/src/main/assets/cordova_plugins.js
+
+# 系统
+.DS_Store
+Thumbs.db

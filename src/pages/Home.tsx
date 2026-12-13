@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { courseProgress, db } from '../core/db';
+import { importPackFromFile, type ImportReport } from '../core/pack';
+import type { Pack } from '../core/types';
+
+type Progress = Awaited<ReturnType<typeof courseProgress>>;
+
+export default function Home() {
+  const nav = useNavigate();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [packs, setPacks] = useState<Pack[]>([]);
+  const [prog, setProg] = useState<Record<string, Progress>>({});
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const ps = await db.packs.toArray();
+    ps.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'));
+    setPacks(ps);
+    const pairs = await Promise.all(ps.map(async (p) => [p.id, await courseProgress(p.id)] as const));
+    setProg(Object.fromEntries(pairs));
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    await runImport(() => importPackFromFile(f));
+  };
+
+  const runImport = async (fn: () => Promise<ImportReport>) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      setReport(r);
+      if (r.ok) await load();
+    } catch (err) {
+      setReport({ ok: false, imported: 0, issues: [{ level: 'error', message: String(err) }] });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 载入随 App 打包的内置题库（public/marxism.gagg） */
+  const loadBuiltin = () =>
+    runImport(async () => {
+      const res = await fetch('marxism.gagg');
+      if (!res.ok) throw new Error('未找到内置题库');
+      const buf = await res.arrayBuffer();
+      return importPackFromFile(new File([buf], 'marxism.gagg', { type: 'application/zip' }));
+    });
+
+  return (
+    <div>
+      <header className="topbar">
+        <h1>GAGG</h1>
+        <span className="sub">{packs.length ? `${packs.length} 个题库` : ''}</span>
+        <button className="icon-btn" onClick={() => fileRef.current?.click()} disabled={busy} title="导入题库">
+          {busy ? '…' : '＋'}
+        </button>
+      </header>
+
+      <input ref={fileRef} type="file" accept="*/*" hidden onChange={onPick} />
+
+      {packs.length === 0 && (
+        <div className="empty">
+          <div className="big">▤</div>
+          <p>还没有题库</p>
+          <p style={{ fontSize: 13 }}>可以直接载入内置的马原题库，或导入自己的 .gagg 包</p>
+          <button
+            className="btn primary"
+            onClick={loadBuiltin}
+            disabled={busy}
+            style={{ marginTop: 14, width: '100%', maxWidth: 300 }}
+          >
+            {busy ? '载入中…' : '载入内置题库（马原 398 题）'}
+          </button>
+          <button
+            className="btn ghost"
+            onClick={() => fileRef.current?.click()}
+            disabled={busy}
+            style={{ marginTop: 10, width: '100%', maxWidth: 300 }}
+          >
+            选择文件导入
+          </button>
+        </div>
+      )}
+
+      {packs.map((p) => {
+        const s = prog[p.id];
+        const pct = s && s.total ? (s.seen / s.total) * 100 : 0;
+        return (
+          <div key={p.id} className="card" onClick={() => nav(`/course/${p.id}`)} style={{ cursor: 'pointer' }}>
+            <div className="row between">
+              <div className="grow">
+                <div style={{ fontWeight: 650, fontSize: 16.5 }}>{p.title}</div>
+                <div className="muted" style={{ marginTop: 3 }}>
+                  {p.count} 题
+                  {s ? ` · 已做 ${s.seen} · 正确率 ${s.accuracy ? Math.round(s.accuracy * 100) + '%' : '—'} · 待复习 ${s.wrong}` : ''}
+                </div>
+              </div>
+              {s && (
+                <div className="mono-num" style={{ fontSize: 19, fontWeight: 700, color: 'var(--primary)' }}>
+                  {Math.round(pct)}%
+                </div>
+              )}
+            </div>
+            <div className="bar">
+              <i style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        );
+      })}
+
+      {packs.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <button className="btn ghost block" onClick={() => fileRef.current?.click()} disabled={busy}>
+            导入 / 更新题库包
+          </button>
+        </div>
+      )}
+
+      {report && (
+        <div className="modal-mask" onClick={() => setReport(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>{report.ok ? `导入成功：${report.imported} 题` : '导入失败'}</h3>
+            {report.pack && (
+              <p className="muted" style={{ marginTop: -6 }}>
+                {report.pack.title} · v{report.pack.version}
+              </p>
+            )}
+            {report.issues.length > 0 && (
+              <div style={{ marginTop: 10, maxHeight: 260, overflow: 'auto' }}>
+                {report.issues.slice(0, 40).map((it, i) => (
+                  <div key={i} className={`issue ${it.level === 'error' ? 'err' : 'warn'}`}>
+                    {it.line ? `第 ${it.line} 行：` : ''}
+                    {it.id ? `[${it.id}] ` : ''}
+                    {it.message}
+                  </div>
+                ))}
+                {report.issues.length > 40 && (
+                  <p className="muted">另有 {report.issues.length - 40} 条未显示…</p>
+                )}
+              </div>
+            )}
+            <button className="btn primary block" style={{ marginTop: 16 }} onClick={() => setReport(null)}>
+              知道了
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

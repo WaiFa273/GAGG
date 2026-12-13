@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { buildGroups, courseProgress, db, effectiveGroupSize, type GroupInfo } from '../core/db';
+import { resetGroupProgress } from '../core/session';
+import type { Pack } from '../core/types';
+
+type Progress = Awaited<ReturnType<typeof courseProgress>>;
+
+export default function Course() {
+  const { packId = '' } = useParams();
+  const nav = useNavigate();
+  const [pack, setPack] = useState<Pack | null>(null);
+  const [groups, setGroups] = useState<GroupInfo[]>([]);
+  const [summary, setSummary] = useState<Progress | null>(null);
+  const [onlyUnseen, setOnlyUnseen] = useState(false);
+  const [size, setSize] = useState(50);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const p = await db.packs.get(packId);
+      if (!alive) return;
+      setPack(p ?? null);
+      if (!p) return;
+      const gs = await effectiveGroupSize(p);
+      setSize(gs);
+      const g = await buildGroups(packId, gs, { onlyUnseen });
+      const s = await courseProgress(packId);
+      if (!alive) return;
+      setGroups(g);
+      setSummary(s);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [packId, onlyUnseen, tick]);
+
+  async function handleReset(g: GroupInfo) {
+    const ok = window.confirm(
+      `重置第 ${g.no} 组的作答进度？\n\n` +
+        `· 本组的作答记录、正确率会清空，可以重新从头练\n` +
+        `· 错题池、收藏不受影响`,
+    );
+    if (!ok) return;
+    await resetGroupProgress(packId, g.questionIds);
+    setTick((v) => v + 1);
+  }
+
+  if (!pack) {
+    return (
+      <div className="empty">
+        <p>题库不存在，可能已被移除</p>
+        <button className="btn" onClick={() => nav('/')}>
+          返回题库
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <header className="topbar">
+        <button className="icon-btn" onClick={() => nav('/')}>
+          ‹
+        </button>
+        <h1 style={{ fontSize: 17 }}>{pack.title}</h1>
+        <span className="sub">{pack.count} 题</span>
+      </header>
+
+      {summary && (
+        <div className="card">
+          <div className="stat-row">
+            <div>
+              <div className="muted">已做 / 总题</div>
+              <div className="mono-num" style={{ fontSize: 20, fontWeight: 700 }}>
+                {summary.seen} / {summary.total}
+              </div>
+            </div>
+            <div>
+              <div className="muted">正确率</div>
+              <div className="mono-num" style={{ fontSize: 20, fontWeight: 700, color: 'var(--primary)' }}>
+                {summary.accuracy ? `${Math.round(summary.accuracy * 100)}%` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="muted">待复习错题</div>
+              <div className="mono-num" style={{ fontSize: 20, fontWeight: 700, color: 'var(--bad)' }}>
+                {summary.wrong}
+              </div>
+            </div>
+          </div>
+          <div className="bar">
+            <i style={{ width: `${summary.total ? (summary.seen / summary.total) * 100 : 0}%` }} />
+          </div>
+        </div>
+      )}
+
+      <div className="row between" style={{ margin: '18px 0 10px' }}>
+        <div style={{ fontWeight: 650 }}>分组练习（每 {size} 题）</div>
+        <button
+          className="btn ghost"
+          style={{ minHeight: 36, padding: '0 12px', fontSize: 13 }}
+          onClick={() => setOnlyUnseen((v) => !v)}
+        >
+          {onlyUnseen ? '显示全部' : '只看未做'}
+        </button>
+      </div>
+
+      {groups.length === 0 && (
+        <div className="empty">
+          <p>{onlyUnseen ? '没有未做过的题了' : '这个题库还没有题目'}</p>
+        </div>
+      )}
+
+      <div className="group-grid">
+        {groups.map((g) => {
+          const status = g.finished
+            ? `已完成 · ${g.done ? Math.round((g.correct / g.done) * 100) : 0}%`
+            : g.done > 0
+              ? `进行中 ${g.done}/${g.questionIds.length}`
+              : `未开始 · ${g.questionIds.length} 题`;
+          const started = g.done > 0 || g.finished;
+          return (
+            <div key={g.no} className={`group-item ${g.finished ? 'done' : ''}`}>
+              <button className="group-main" onClick={() => nav(`/practice/${packId}/${g.no}`)}>
+                <span className="no">{g.no}</span>
+                <span className="grow">
+                  <div className="title">第 {g.no} 组</div>
+                  <div className="muted">
+                    第 {g.startSeq}–{g.endSeq} 题 · {status}
+                  </div>
+                </span>
+                <span className="muted">›</span>
+              </button>
+              {started && (
+                <button
+                  className="group-reset"
+                  title="重置本组进度"
+                  aria-label={`重置第 ${g.no} 组进度`}
+                  onClick={() => handleReset(g)}
+                >
+                  ↺
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

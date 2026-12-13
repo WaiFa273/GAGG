@@ -1,0 +1,796 @@
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --surface-2: #f0efec;
+  --border: #e4e3de;
+  --text: #1b1b19;
+  --muted: #6d6d67;
+  --primary: #1f6f5c;
+  --primary-soft: #e6f0ec;
+  --ok: #1f8a5b;
+  --ok-soft: #e6f4ec;
+  --bad: #c0392b;
+  --bad-soft: #fbeceb;
+  --warn: #b57d1d;
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(20, 20, 15, 0.04), 0 4px 16px rgba(20, 20, 15, 0.04);
+
+  /* Capacitor SystemBars(insetsHandling:'css') 会往 <html> 注入
+     --safe-area-inset-top/right/bottom/left，浏览器里不存在则回退 0 */
+  --px: 16px; /* 页面左右内边距，平板覆盖为 28px */
+}
+
+@media (min-width: 900px) {
+  :root {
+    --px: 28px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111312;
+    --surface: #1a1d1c;
+    --surface-2: #232725;
+    --border: #2c3130;
+    --text: #e9e9e4;
+    --muted: #9a9d98;
+    --primary: #4fb99b;
+    --primary-soft: #1d322c;
+    --ok: #4fbf85;
+    --ok-soft: #17301f;
+    --bad: #e07b6d;
+    --bad-soft: #331e1b;
+    --warn: #d9a441;
+    --shadow: none;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI',
+    system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  overscroll-behavior-y: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.app {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-top: 0;
+  padding-left: calc(var(--px) + var(--safe-area-inset-left, 0px));
+  padding-right: calc(var(--px) + var(--safe-area-inset-right, 0px));
+  padding-bottom: calc(92px + var(--safe-area-inset-bottom, 0px) + var(--kb, 0px));
+}
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: calc(-1 * var(--px) - var(--safe-area-inset-left, 0px));
+  margin-right: calc(-1 * var(--px) - var(--safe-area-inset-right, 0px));
+  padding-top: calc(16px + var(--safe-area-inset-top, 0px));
+  padding-right: calc(var(--px) + var(--safe-area-inset-right, 0px));
+  padding-bottom: 12px;
+  padding-left: calc(var(--px) + var(--safe-area-inset-left, 0px));
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid transparent;
+}
+
+.topbar h1 {
+  font-size: 19px;
+  font-weight: 650;
+  margin: 0;
+  letter-spacing: 0.2px;
+}
+
+.topbar .sub {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-left: auto;
+}
+
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  font-size: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* ---------- 卡片 ---------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px;
+}
+
+.card + .card {
+  margin-top: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.between {
+  justify-content: space-between;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mono-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 进度 ---------- */
+.bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.bar > i {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  font-weight: 550;
+  transition: transform 0.06s ease, opacity 0.15s ease;
+}
+
+.btn:active {
+  transform: scale(0.985);
+}
+
+.btn.primary {
+  background: var(--primary);
+  color: #fff;
+}
+
+.btn.ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+}
+
+.btn.block {
+  width: 100%;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+/* ---------- 底部导航 ---------- */
+.tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid var(--border);
+  padding-bottom: var(--safe-area-inset-bottom, 0px);
+}
+
+.tabbar a {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  gap: 2px;
+  padding: 9px 0 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tabbar a .ic {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.tabbar a.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* ---------- 题目 ---------- */
+.q-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 16px 16px;
+}
+
+.q-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.q-stem {
+  font-size: 17px;
+  line-height: 1.75;
+  font-weight: 500;
+}
+
+.q-img {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.img-missing {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 12px;
+}
+
+.img-zoom {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.92);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: auto;
+}
+
+.img-zoom img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.math-block {
+  display: block;
+  margin: 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* ---------- 选项 ---------- */
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.opt {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 13px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: left;
+  line-height: 1.6;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.opt .k {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.opt.sel {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.opt.sel .k {
+  background: var(--primary);
+  color: #fff;
+}
+
+.opt.right {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.opt.right .k {
+  background: var(--ok);
+  color: #fff;
+}
+
+.opt.wrong {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.opt.wrong .k {
+  background: var(--bad);
+  color: #fff;
+}
+
+.opt .body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- 填空 ---------- */
+.blank-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  outline: none;
+}
+
+.blank-input:focus {
+  border-color: var(--primary);
+}
+
+.blank-input.right {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.blank-input.wrong {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.blank-row {
+  margin-top: 10px;
+}
+
+.blank-row .hint {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+/* ---------- 判分反馈 ---------- */
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.verdict.ok {
+  color: var(--ok);
+}
+
+.verdict.bad {
+  color: var(--bad);
+}
+
+.auto-hint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  animation: fade-in 0.25s ease both;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateX(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.analysis {
+  margin-top: 12px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+.analysis .label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  margin-bottom: 6px;
+  letter-spacing: 0.4px;
+}
+
+/* ---------- 底部操作条（永远贴屏幕底部，拇指可达） ---------- */
+.foot-actions {
+  position: fixed;
+  left: 50%;
+  bottom: var(--kb, 0px);
+  transform: translateX(-50%);
+  z-index: 15;
+  width: 100%;
+  max-width: 1040px;
+  display: flex;
+  gap: 10px;
+  padding: 14px calc(var(--px) + var(--safe-area-inset-right, 0px))
+    calc(14px + var(--safe-area-inset-bottom, 0px)) calc(var(--px) + var(--safe-area-inset-left, 0px));
+  background: linear-gradient(
+    to top,
+    var(--bg) 72%,
+    color-mix(in srgb, var(--bg) 60%, transparent)
+  );
+}
+
+/* 练习页正文留出底部操作条的空间 */
+.practice-split > main {
+  padding-bottom: 96px;
+}
+
+/* ---------- 答题卡 ---------- */
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.38);
+}
+
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 41;
+  background: var(--surface);
+  border-radius: 18px 18px 0 0;
+  padding: 16px 16px calc(20px + var(--safe-area-inset-bottom, 0px));
+  max-height: 68vh;
+  overflow: auto;
+}
+
+.sheet h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.grid-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 8px;
+}
+
+.grid-sheet button {
+  height: 44px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.grid-sheet button.done {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.grid-sheet button.wrong {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.grid-sheet button.cur {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+/* ---------- 退出提示（连按返回键时） ---------- */
+.exit-hint {
+  position: fixed;
+  left: 50%;
+  bottom: calc(120px + var(--safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 13.5px;
+  animation: fade-in 0.18s ease both;
+  pointer-events: none;
+}
+
+/* ---------- 组列表 ---------- */
+.group-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.group-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.group-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+
+.group-main:active {
+  background: var(--surface-2);
+}
+
+.group-reset {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  margin-right: 12px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  transition: background 0.15s, color 0.15s;
+}
+
+.group-reset:active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.group-item .no {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* ---------- 统计三栏 ---------- */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.group-item.done .no {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.group-item .title {
+  font-weight: 550;
+}
+
+/* ---------- 错题浏览 ---------- */
+.wrong-item {
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wrong-item:last-child {
+  border-bottom: none;
+}
+
+.tag-inline {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  margin-right: 6px;
+}
+
+/* ---------- 空态 ---------- */
+.empty {
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--muted);
+}
+
+.empty .big {
+  font-size: 34px;
+  margin-bottom: 10px;
+  opacity: 0.5;
+}
+
+/* ---------- 对话框 ---------- */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.42);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.modal {
+  width: 100%;
+  max-width: 460px;
+  max-height: 82vh;
+  overflow: auto;
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+.modal h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.issue {
+  font-size: 12.5px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.issue.err {
+  color: var(--bad);
+}
+
+.issue.warn {
+  color: var(--warn);
+}
+
+/* ---------- 平板 ---------- */
+@media (min-width: 900px) {
+  .app {
+    padding-bottom: calc(100px + var(--safe-area-inset-bottom, 0px));
+  }
+  .q-stem {
+    font-size: 18px;
+  }
+  .opt {
+    padding: 15px 16px;
+  }
+  /* 宽屏分组列表两列，避免一列撑满整屏 */
+  .group-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .practice-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 252px;
+    gap: 20px;
+    align-items: start;
+  }
+  .practice-split .side {
+    position: sticky;
+    top: calc(80px + var(--safe-area-inset-top, 0px));
+    /* 答题卡可能超过一屏，给它自己的滚动区 */
+    max-height: calc(100dvh - 110px - var(--safe-area-inset-top, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .practice-split .side::-webkit-scrollbar {
+    display: none;
+  }
+  .practice-split .side .grid-sheet {
+    grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+    gap: 6px;
+  }
+  .practice-split .side .grid-sheet button {
+    height: 40px;
+  }
+}
+
+@media (max-width: 899px) {
+  .practice-split .side {
+    display: none;
+  }
+}

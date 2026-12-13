@@ -1,0 +1,49 @@
+{
+  "name": "gagg",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "GAGG - 期末刷题练习应用（Web 套壳）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "sync": "npm run build && cap sync android",
+    "open:android": "cap open android",
+    "deploy": "node tools/deploy.mjs",
+    "q:add": "node tools/gagg-tool.mjs add",
+    "q:list": "node tools/gagg-tool.mjs list",
+    "q:undo": "node tools/gagg-tool.mjs undo",
+    "q:finalize": "node tools/gagg-tool.mjs finalize",
+    "q:compare": "node tools/make-compare.mjs",
+    "pack:marxism": "node tools/xlsx2jsonl.mjs marxism && node tools/build-pack.mjs marxism",
+    "validate": "node tools/validate.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/keyboard": "^9.0.0",
+    "dexie": "^4.4.7",
+    "fflate": "^0.8.4",
+    "katex": "^0.19.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1",
+    "@types/katex": "^0.16.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.9",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.2",
+    "xlsx": "^0.18.5"
+  }
+}

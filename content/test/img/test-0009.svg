@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="300" viewBox="0 0 460 300">
+  <rect width="460" height="300" fill="#ffffff"/>
+  <line x1="20" y1="250" x2="440" y2="250" stroke="#333333" stroke-width="2"/>
+  <path d="M40 250 L400 250 L400 70 Z" fill="#eef5f2" stroke="#333333" stroke-width="2"/>
+  <path d="M78 250 A38 38 0 0 0 70 226" fill="none" stroke="#c0392b" stroke-width="1.6"/>
+  <text x="84" y="242" font-size="16" fill="#c0392b" font-family="sans-serif">θ</text>
+  <g transform="translate(250,145) rotate(-26.6)">
+    <rect x="-24" y="-30" width="48" height="30" rx="4" fill="#1f6f5c"/>
+  </g>
+  <text x="236" y="112" font-size="16" fill="#1f6f5c" font-family="sans-serif">m</text>
+  <text x="150" y="285" font-size="13" fill="#666666" font-family="sans-serif">光滑斜面</text>
+</svg>

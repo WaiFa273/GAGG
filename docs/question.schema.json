@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://gagg.local/schema/question.schema.json",
+  "title": "GAGG Question (one JSONL line)",
+  "description": "一行一题。字段语义见 docs/schema.md。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type", "course", "seq", "stem"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z]+-[0-9]{4,5}$" },
+    "type": { "enum": ["single", "multi", "fill", "judge", "essay"] },
+    "course": { "enum": ["marxism", "electronics", "english", "probability", "discrete", "physics", "python", "dsa", "misc"] },
+    "seq": { "type": "integer", "minimum": 1 },
+    "stem": { "type": "string", "minLength": 1 },
+    "chapter": { "type": "string" },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["k", "v"],
+        "properties": {
+          "k": { "type": "string", "pattern": "^[A-F]$" },
+          "v": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "answer": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "blanks": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+    },
+    "refAnswer": { "type": "string" },
+    "analysis": { "type": "string" },
+    "difficulty": { "type": "integer", "enum": [1, 2, 3] },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "groupId": { "type": "string" },
+    "src": { "type": "string" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "enum": ["single", "multi"] } } },
+      "then": { "required": ["options", "answer"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "single" } } },
+      "then": { "properties": { "answer": { "maxItems": 1 } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "multi" } } },
+      "then": { "properties": { "answer": { "minItems": 2 } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "judge" } } },
+      "then": {
+        "required": ["answer"],
+        "properties": { "answer": { "maxItems": 1, "items": { "enum": ["T", "F"] } } }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "fill" } } },
+      "then": { "required": ["blanks"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "essay" } } },
+      "then": { "required": ["refAnswer"] }
+    }
+  ]
+}

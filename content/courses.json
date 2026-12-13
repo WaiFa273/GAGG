@@ -1,0 +1,27 @@
+{
+  "marxism": {
+    "prefix": "mks",
+    "title": "马克思主义基本原理",
+    "groupSize": 50
+  },
+  "probability": {
+    "prefix": "prb",
+    "title": "概率论与数理统计",
+    "groupSize": 10
+  },
+  "test": {
+    "prefix": "tst",
+    "title": "Test 示例题库 · 全题型",
+    "groupSize": 6
+  },
+  "college-english": {
+    "prefix": "ce",
+    "title": "大学英语",
+    "groupSize": 10
+  },
+  "discrete-math": {
+    "prefix": "dm",
+    "title": "离散数学",
+    "groupSize": 10
+  }
+}

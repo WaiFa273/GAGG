@@ -294,6 +294,29 @@ export default function AIRecord() {
     }
   }
 
+  // AI 结束且列表清空 = 本次录入结束（包括用户手动删空的情况）
+  useEffect(() => {
+    if (stage === 'run' && !busy && !done && items.length === 0 && log.length > 0) {
+      setDone(true);
+    }
+  }, [stage, busy, done, items.length, log.length]);
+
+  function exitAndReset() {
+    setStage('edit');
+    setImages([]);
+    setText('');
+    setItems([]);
+    setLog([]);
+    setUsage(undefined);
+    setCost('');
+    setErr('');
+    setDone(false);
+    setFull(false);
+    setMulti(false);
+    setSelected(new Set());
+    setDetailIdx(null);
+  }
+
   /* ================= 渲染 ================= */
 
   if (stage === 'edit') {
@@ -492,21 +515,29 @@ export default function AIRecord() {
         </div>
 
         <div className="ai-sheet-bar">
-          <button
-            className={`btn ${multi ? 'active' : 'ghost'}`}
-            onClick={() => (multi ? exitMulti() : setMulti(true))}
-          >
-            {multi ? '多选 ✓' : '多选'}
-          </button>
-          <button className="btn primary grow" onClick={commit} disabled={!canCommit || committing}>
-            {committing
-              ? '入库中…'
-              : multi
-                ? `批量入库（${selCount}/${restCount}）`
-                : restCount
-                  ? `批量入库（${restCount}）`
-                  : '批量入库'}
-          </button>
+          {done ? (
+            <button className="btn primary grow" onClick={exitAndReset}>
+              退出本次录入
+            </button>
+          ) : (
+            <>
+              <button
+                className={`btn ${multi ? 'active' : 'ghost'}`}
+                onClick={() => (multi ? exitMulti() : setMulti(true))}
+              >
+                {multi ? '多选 ✓' : '多选'}
+              </button>
+              <button className="btn primary grow" onClick={commit} disabled={!canCommit || committing}>
+                {committing
+                  ? '入库中…'
+                  : multi
+                    ? `批量入库（${selCount}/${restCount}）`
+                    : restCount
+                      ? `批量入库（${restCount}）`
+                      : '批量入库'}
+              </button>
+            </>
+          )}
         </div>
       </div>
 

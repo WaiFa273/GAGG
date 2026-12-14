@@ -1085,6 +1085,7 @@ a {
 .ai-sheet.full {
   height: 100dvh;
   border-radius: 0;
+  padding-top: var(--safe-area-inset-top, 0px);
 }
 
 .ai-handle {

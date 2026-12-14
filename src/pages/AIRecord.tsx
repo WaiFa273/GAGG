@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   dataUrlToBlob,
@@ -36,6 +36,16 @@ async function cropImage(dataUrl: string, box: number[]): Promise<Blob> {
   return new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('裁剪失败'))), 'image/jpeg', 0.9),
   );
+}
+
+async function cropDataUrl(dataUrl: string, box: number[]): Promise<string> {
+  const blob = await cropImage(dataUrl, box);
+  return new Promise<string>((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result));
+    fr.onerror = () => rej(new Error('读取裁剪图失败'));
+    fr.readAsDataURL(blob);
+  });
 }
 
 export default function AIRecord() {
@@ -144,6 +154,10 @@ export default function AIRecord() {
         return next;
       }),
     );
+  }
+
+  function updateFieldsByIndex(index: number, p: Partial<Item>) {
+    setItems((prev) => prev.map((it, i) => (i === index ? ({ ...it, ...p } as Item) : it)));
   }
 
   /* ---------- 面板拖拽 ---------- */
@@ -477,7 +491,7 @@ export default function AIRecord() {
           item={items[detailIdx]}
           sourceImage={images[0]}
           onClose={() => setDetailIdx(null)}
-          onChange={(field, value) => updateFieldByIndex(detailIdx, field, value)}
+          onPatch={(p) => updateFieldsByIndex(detailIdx, p)}
         />
       )}
     </div>
@@ -490,20 +504,56 @@ function DetailPanel({
   item,
   sourceImage,
   onClose,
-  onChange,
+  onPatch,
 }: {
   item: Item;
   sourceImage?: string;
   onClose: () => void;
-  onChange: (field: string, value: unknown) => void;
+  onPatch: (p: Partial<Item>) => void;
 }) {
-  const [preview, setPreview] = useState(false);
+  // 默认预览：进来先看对不对，要改再点「编辑」
+  const [preview, setPreview] = useState(true);
+  const [cropUrl, setCropUrl] = useState('');
   const [fbOpen, setFbOpen] = useState(false);
   const [fbText, setFbText] = useState('');
   const [fbImage, setFbImage] = useState<string | undefined>();
   const [fbBusy, setFbBusy] = useState(false);
   const [fbErr, setFbErr] = useState('');
   const imgRef = useRef<HTMLInputElement>(null);
+
+  // 预览里的图：按 imageBox 裁一份（没有框就用原图）
+  useEffect(() => {
+    let alive = true;
+    if (item.hasImage && sourceImage && item.imageBox?.length === 4) {
+      void cropDataUrl(sourceImage, item.imageBox)
+        .then((u) => {
+          if (alive) setCropUrl(u);
+        })
+        .catch(() => {});
+    } else if (item.hasImage && sourceImage) {
+      setCropUrl(sourceImage);
+    } else {
+      setCropUrl('');
+    }
+    return () => {
+      alive = false;
+    };
+  }, [item.hasImage, item.imageBox, sourceImage]);
+
+  function changeType(t: QType) {
+    const p: Partial<Item> = { type: t };
+    if ((t === 'single' || t === 'multi') && !item.options?.length) {
+      p.options = [
+        { k: 'A', v: '' },
+        { k: 'B', v: '' },
+        { k: 'C', v: '' },
+        { k: 'D', v: '' },
+      ];
+    }
+    if (t === 'fill' && !item.blanks?.length) p.blanks = [['']];
+    if (t === 'essay' && item.refAnswer === undefined) p.refAnswer = '';
+    onPatch(p);
+  }
 
   async function sendFeedback() {
     if (fbBusy) return;
@@ -515,7 +565,7 @@ function DetailPanel({
         fbText.trim(),
         fbImage,
         {
-          onFill: (field, value) => onChange(field, value),
+          onFill: (field, value) => onPatch({ [field]: value } as Partial<Item>),
         },
         `fb-${Date.now()}`,
       );
@@ -549,6 +599,13 @@ function DetailPanel({
         {preview ? (
           <div className="card">
             <RichText text={item.stem} packId="" className="q-stem" />
+            {cropUrl && (
+              <img
+                src={cropUrl}
+                alt="题图"
+                style={{ display: 'block', maxWidth: '100%', borderRadius: 10, marginTop: 12 }}
+              />
+            )}
             {item.options?.length ? (
               <div className="options" style={{ marginTop: 10 }}>
                 {item.options.map((o) => (
@@ -563,6 +620,12 @@ function DetailPanel({
               <div className="ai-line">
                 <span className="muted">答案</span>
                 <RichText text={item.answer.join(' / ')} packId="" />
+              </div>
+            ) : null}
+            {item.refAnswer ? (
+              <div className="ai-line">
+                <span className="muted">解答</span>
+                <RichText text={item.refAnswer} packId="" />
               </div>
             ) : null}
             {item.analysis ? (
@@ -589,7 +652,7 @@ function DetailPanel({
                       fontSize: 13,
                       ...(item.type === t ? { background: 'var(--primary)', color: '#fff' } : {}),
                     }}
-                    onClick={() => onChange('type', t)}
+                    onClick={() => changeType(t)}
                   >
                     {QTYPE_LABEL[t]}
                   </button>
@@ -603,14 +666,14 @@ function DetailPanel({
                 className="blank-input"
                 style={{ minHeight: 120, resize: 'vertical', lineHeight: 1.7 }}
                 value={item.stem}
-                onChange={(e) => onChange('stem', e.target.value)}
+                onChange={(e) => onPatch({ stem: e.target.value })}
               />
             </div>
 
-            {item.options?.length ? (
+            {(item.type === 'single' || item.type === 'multi') && (
               <div className="card">
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>选项</div>
-                {item.options.map((o, i) => (
+                {(item.options ?? []).map((o, i) => (
                   <div key={o.k} className="row" style={{ gap: 8, marginBottom: 8 }}>
                     <span className="mono-num" style={{ width: 20, color: 'var(--muted)' }}>
                       {o.k}
@@ -620,27 +683,65 @@ function DetailPanel({
                       style={{ flex: 1 }}
                       value={o.v}
                       onChange={(e) => {
-                        const next = [...item.options!];
+                        const next = [...(item.options ?? [])];
                         next[i] = { ...next[i], v: e.target.value };
-                        onChange('options', next);
+                        onPatch({ options: next });
                       }}
                     />
                   </div>
                 ))}
               </div>
-            ) : null}
+            )}
 
-            <div className="card">
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>答案</div>
-              <input
-                className="blank-input"
-                value={(item.answer ?? []).join(' / ')}
-                onChange={(e) =>
-                  onChange('answer', e.target.value.split('/').map((s) => s.trim()).filter(Boolean))
-                }
-                placeholder="多选可用 / 分隔"
-              />
-            </div>
+            {(item.type === 'single' || item.type === 'multi' || item.type === 'judge') && (
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>答案</div>
+                <input
+                  className="blank-input"
+                  value={(item.answer ?? []).join(' / ')}
+                  onChange={(e) =>
+                    onPatch({
+                      answer: e.target.value
+                        .split('/')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  placeholder={item.type === 'judge' ? 'T 或 F' : '多选可用 / 分隔'}
+                />
+              </div>
+            )}
+
+            {item.type === 'fill' && (
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>答案（一行一空，同一空多写法用 / 分隔）</div>
+                <textarea
+                  className="blank-input"
+                  style={{ minHeight: 80, resize: 'vertical', lineHeight: 1.8 }}
+                  value={(item.blanks ?? []).map((b) => b.join(' / ')).join('\n')}
+                  onChange={(e) =>
+                    onPatch({
+                      blanks: e.target.value
+                        .split('\n')
+                        .map((line) => line.split('/').map((x) => x.trim()).filter(Boolean))
+                        .filter((b) => b.length),
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            {item.type === 'essay' && (
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>解答</div>
+                <textarea
+                  className="blank-input"
+                  style={{ minHeight: 110, resize: 'vertical', lineHeight: 1.7 }}
+                  value={item.refAnswer ?? ''}
+                  onChange={(e) => onPatch({ refAnswer: e.target.value })}
+                />
+              </div>
+            )}
 
             <div className="card">
               <div style={{ fontWeight: 600, marginBottom: 8 }}>解析</div>
@@ -648,7 +749,7 @@ function DetailPanel({
                 className="blank-input"
                 style={{ minHeight: 100, resize: 'vertical', lineHeight: 1.7 }}
                 value={item.analysis ?? ''}
-                onChange={(e) => onChange('analysis', e.target.value)}
+                onChange={(e) => onPatch({ analysis: e.target.value })}
               />
             </div>
 
@@ -657,7 +758,7 @@ function DetailPanel({
               <input
                 className="blank-input"
                 value={item.chapter ?? ''}
-                onChange={(e) => onChange('chapter', e.target.value)}
+                onChange={(e) => onPatch({ chapter: e.target.value })}
               />
             </div>
 
@@ -667,7 +768,7 @@ function DetailPanel({
                 <ImageBoxEditor
                   src={sourceImage}
                   box={item.imageBox ?? [0.1, 0.1, 0.8, 0.6]}
-                  onChange={(b) => onChange('imageBox', b)}
+                  onChange={(b) => onPatch({ imageBox: b })}
                 />
               </div>
             )}

@@ -49,7 +49,7 @@ export const RECORD_SYSTEM_PROMPT = `你是题库录入助手。用户会给你�
 1. 按输入顺序输出，不要重排
 2. 题干、选项、数据必须忠实原文；看不清或原文没有的，不要猜
 3. 题干里去题号（"1."、"例题2"），但教材出处保留
-4. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）
+4. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）；反斜杠只写一层（如 \frac{1}{2}），JSON 字符串里按标准转义一次即可，解析后不能出现双反斜杠
 5. 题干依赖图才能作答时 hasImage 置 true，并给出 imageBox（归一化 [x,y,w,h]，0~1，估算图所在区域）
 6. 原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled
 7. 图片不是题目（封面/目录/笔记）就不要调用任何工具`;
@@ -123,6 +123,23 @@ export const AI_TOOLS = [
   },
 ];
 
+/** 模型偶尔多写一层反斜杠（\\frac），渲染会炸；只修后面跟字母的，不动换行 */
+export function fixLatex(s: string): string {
+  return s.replace(/\\+(?=[a-zA-Z])/g, '\\');
+}
+
+function fixQuestionLatex(q: AIQuestion): AIQuestion {
+  const f = (s?: string) => (s ? fixLatex(s) : s);
+  return {
+    ...q,
+    stem: f(q.stem) ?? q.stem,
+    analysis: f(q.analysis),
+    refAnswer: f(q.refAnswer),
+    options: q.options?.map((o) => ({ ...o, v: f(o.v) ?? o.v })),
+    answer: q.answer?.map((a) => f(a) ?? a),
+  };
+}
+
 export interface RecordHandlers {
   onAdd?: (q: AIQuestion) => void;
   onFill?: (index: number, field: string, value: unknown) => void;
@@ -174,7 +191,7 @@ export async function recognizeStream(
     try {
       if (c.name === 'add_question') {
         const q = parsed as unknown as AIQuestion;
-        if (typeof q.stem === 'string' && q.stem.trim()) h.onAdd?.(q);
+        if (typeof q.stem === 'string' && q.stem.trim()) h.onAdd?.(fixQuestionLatex(q));
       } else if (c.name === 'fill_field') {
         h.onFill?.(Number(parsed.index) || 0, String(parsed.field), parsed.value);
       } else if (c.name === 'delete_question') {
@@ -427,7 +444,10 @@ export async function refineQuestion(
     }
     c.applied = true;
     if (c.name === 'fill_field') {
-      h.onFill(String(parsed.field), parsed.value);
+      let v = parsed.value;
+      if (typeof v === 'string') v = fixLatex(v);
+      else if (Array.isArray(v)) v = v.map((x) => (typeof x === 'string' ? fixLatex(x) : x));
+      h.onFill(String(parsed.field), v);
     }
   }
 

@@ -182,7 +182,7 @@ export default function PackSettings() {
       if (canSaveWithPicker) {
         // 原生：调起系统「另存为」，用户自选目录
         try {
-          await saveWithPicker(`${pack.id}.gagg`, zipped, 'application/zip');
+          await saveWithPicker(`${pack.id}.gagg`, zipped, 'application/octet-stream');
           setMsg(`已保存 ${pack.id}.gagg（${qs.length} 题）`);
         } catch {
           setMsg('已取消保存');

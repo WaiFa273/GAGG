@@ -69,7 +69,7 @@ export default function Practice() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [idx, setIdx] = useState(0);
   const [view, setView] = useState<QView | null>(null);
-  const [sheet, setSheet] = useState(false);
+  const [sheet, setSheet] = useState(sp.get('sheet') === '1');
   const [busy, setBusy] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
   const t0 = useRef(Date.now());

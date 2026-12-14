@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { db, groupOfQuestion, groupLabel, moveQuestionToGroup } from '../core/db';
+import {
+  DEFAULT_GROUP_TITLE,
+  db,
+  getOrCreateDefaultGroup,
+  groupLabel,
+  groupOfQuestion,
+  moveQuestionToGroup,
+} from '../core/db';
 import { DIFF_LABEL, QTYPE_LABEL, type Group, type QType, type Question } from '../core/types';
 
 const TYPES: QType[] = ['single', 'multi', 'judge', 'fill', 'essay'];
@@ -15,7 +22,7 @@ export default function QuestionEdit() {
 
   const [q, setQ] = useState<Question | null>(null);
   const [groups, setGroups] = useState<GroupWithLabel[]>([]);
-  const [groupId, setGroupId] = useState<number | 'none'>('none');
+  const [groupId, setGroupId] = useState<number | 'default'>('default');
   const [newGroupName, setNewGroupName] = useState('');
   const [creating, setCreating] = useState(false);
   const [groupSheet, setGroupSheet] = useState(false);
@@ -32,7 +39,7 @@ export default function QuestionEdit() {
       gs.sort((a, b) => a.groupNo - b.groupNo);
       setGroups(gs.map((g) => ({ ...g, label: groupLabel(g, byId) })));
       const cur = await groupOfQuestion(packId, qid);
-      setGroupId(cur?.id ?? 'none');
+      setGroupId(cur && cur.title !== DEFAULT_GROUP_TITLE ? cur.id! : 'default');
     })();
   }, [packId, qid]);
 
@@ -122,7 +129,7 @@ export default function QuestionEdit() {
     await db.questions.put(clean);
 
     // 分组调整
-    let targetId: number | null = groupId === 'none' ? null : Number(groupId);
+    let targetId: number | null = null;
     if (creating && newGroupName.trim()) {
       const nextNo = groups.reduce((m, g) => Math.max(m, g.groupNo), 0) + 1;
       targetId = (await db.groups.add({
@@ -132,6 +139,10 @@ export default function QuestionEdit() {
         title: newGroupName.trim(),
         createdAt: Date.now(),
       })) as number;
+    } else if (groupId === 'default') {
+      targetId = (await getOrCreateDefaultGroup(packId)).id!;
+    } else {
+      targetId = groupId;
     }
     const cur = await groupOfQuestion(packId, qid);
     if ((cur?.id ?? null) !== targetId) {
@@ -391,9 +402,9 @@ export default function QuestionEdit() {
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {creating
               ? '新建分组…'
-              : groupId === 'none'
-                ? '不归入任何分组'
-                : groups.find((g) => g.id === groupId)?.label ?? '未分组'}
+              : groupId === 'default'
+                ? DEFAULT_GROUP_TITLE
+                : groups.find((g) => g.id === groupId)?.label ?? DEFAULT_GROUP_TITLE}
           </span>
           <span className="muted">›</span>
         </button>
@@ -409,17 +420,19 @@ export default function QuestionEdit() {
             <h3>选择分组</h3>
             <div className="picker-list">
               <button
-                className={groupId === 'none' && !creating ? 'cur' : ''}
+                className={groupId === 'default' && !creating ? 'cur' : ''}
                 onClick={() => {
-                  setGroupId('none');
+                  setGroupId('default');
                   setCreating(false);
                   setGroupSheet(false);
                 }}
               >
-                <span>不归入任何分组</span>
-                {groupId === 'none' && !creating && <span className="tick">✓</span>}
+                <span>{DEFAULT_GROUP_TITLE}</span>
+                {groupId === 'default' && !creating && <span className="tick">✓</span>}
               </button>
-              {groups.map((g) => (
+              {groups
+                .filter((g) => g.title !== DEFAULT_GROUP_TITLE)
+                .map((g) => (
                 <button
                   key={g.id}
                   className={groupId === g.id && !creating ? 'cur' : ''}

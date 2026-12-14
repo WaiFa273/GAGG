@@ -648,12 +648,16 @@ a {
 
 .group-item {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
+}
+
+.group-row {
+  display: flex;
+  align-items: stretch;
 }
 
 .group-main {
@@ -674,25 +678,53 @@ a {
   background: var(--surface-2);
 }
 
-.group-reset {
-  flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
-  margin-right: 12px;
+/* 右侧展开区：宽度足够、带分隔线，避免和答题区混淆 */
+.group-more {
+  flex: 0 0 54px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
-  border: 1px solid var(--border);
+  border: 0;
+  border-left: 1px solid var(--border);
   background: transparent;
   color: var(--muted);
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
   transition: background 0.15s, color 0.15s;
 }
 
-.group-reset:active {
+.group-more:active,
+.group-more:hover {
+  background: var(--surface-2);
+  color: var(--primary);
+}
+
+.group-item.open {
+  border-color: var(--primary);
+}
+
+.group-actions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+  animation: fade-in 0.15s ease both;
+}
+
+.group-actions button {
+  flex: 1;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  padding: 0 4px;
+}
+
+.group-actions button:active {
   background: var(--primary-soft);
   color: var(--primary);
+  border-color: var(--primary);
 }
 
 .group-item .no {

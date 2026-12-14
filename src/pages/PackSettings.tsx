@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { strToU8, zipSync } from 'fflate';
-import { db, deleteGroup, effectiveGroupSize, groupLabel, moveQuestionToGroup, regroup, renameGroup } from '../core/db';
+import {
+  DEFAULT_GROUP_TITLE,
+  db,
+  deleteGroup,
+  effectiveGroupSize,
+  getOrCreateDefaultGroup,
+  groupLabel,
+  moveQuestionToGroup,
+  regroup,
+  renameGroup,
+} from '../core/db';
 import { removePack } from '../core/pack';
 import type { Group, Pack, Question } from '../core/types';
 
@@ -85,25 +95,22 @@ export default function PackSettings() {
       return;
     }
 
-    // 非空组：题目并入相邻组（优先前一组），不会丢题
-    const others = groups.filter((x) => x.id !== g.id);
-    if (!others.length) {
-      setMsg('至少要保留一个分组');
+    // 非空组：题目全部归入「默认分组」，不就近合并
+    const def = await getOrCreateDefaultGroup(packId);
+    if (def.id === g.id) {
+      setMsg('默认分组本身不能删除');
       setTimeout(() => setMsg(''), 2400);
       return;
     }
-    const target =
-      [...others].filter((x) => x.groupNo < g.groupNo).sort((a, b) => b.groupNo - a.groupNo)[0] ??
-      [...others].sort((a, b) => a.groupNo - b.groupNo)[0];
 
     const ok = window.confirm(
       `删除「${g.label}」？\n\n` +
-        `其中 ${g.questionIds.length} 道题会并入「${target.label}」，题目不会丢失。`,
+        `其中 ${g.questionIds.length} 道题会移入「${DEFAULT_GROUP_TITLE}」，题目不会丢失。`,
     );
     if (!ok) return;
 
     for (const qid of [...g.questionIds]) {
-      await moveQuestionToGroup(packId, qid, target.id!);
+      await moveQuestionToGroup(packId, qid, def.id!);
     }
     await deleteGroup(g.id);
     await load();

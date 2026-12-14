@@ -14,6 +14,7 @@ export default function Course() {
   const [summary, setSummary] = useState<Progress | null>(null);
   const [onlyUnseen, setOnlyUnseen] = useState(false);
   const [size, setSize] = useState(50);
+  const [openNo, setOpenNo] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -128,27 +129,36 @@ export default function Course() {
               ? `进行中 ${g.done}/${g.questionIds.length}`
               : `未开始 · ${g.questionIds.length} 题`;
           const started = g.done > 0 || g.finished;
+          const open = openNo === g.no;
           return (
-            <div key={g.no} className={`group-item ${g.finished ? 'done' : ''}`}>
-              <button className="group-main" onClick={() => nav(`/practice/${packId}/${g.no}`)}>
-                <span className="no">{g.no}</span>
-                <span className="grow">
-                  <div className="title">{g.label}</div>
-                  <div className="muted">
-                    第 {g.no} 组 · {g.startSeq === g.endSeq ? `第 ${g.startSeq} 题` : `第 ${g.startSeq}–${g.endSeq} 题`} · {status}
-                  </div>
-                </span>
-                <span className="muted">›</span>
-              </button>
-              {started && (
-                <button
-                  className="group-reset"
-                  title="重置本组进度"
-                  aria-label={`重置第 ${g.no} 组进度`}
-                  onClick={() => handleReset(g)}
-                >
-                  ↺
+            <div key={g.no} className={`group-item ${g.finished ? 'done' : ''} ${open ? 'open' : ''}`}>
+              <div className="group-row">
+                <button className="group-main" onClick={() => nav(`/practice/${packId}/${g.no}`)}>
+                  <span className="no">{g.no}</span>
+                  <span className="grow">
+                    <div className="title">{g.label}</div>
+                    <div className="muted">
+                      第 {g.no} 组 · {g.startSeq === g.endSeq ? `第 ${g.startSeq} 题` : `第 ${g.startSeq}–${g.endSeq} 题`} · {status}
+                    </div>
+                  </span>
                 </button>
+                <button
+                  className="group-more"
+                  aria-label="更多操作"
+                  onClick={() => setOpenNo(open ? null : g.no)}
+                >
+                  {open ? '⌃' : '⌄'}
+                </button>
+              </div>
+
+              {open && (
+                <div className="group-actions">
+                  <button onClick={() => nav(`/practice/${packId}/${g.no}`)}>顺</button>
+                  <button onClick={() => nav(`/recite/${packId}/${g.no}`)}>背</button>
+                  <button onClick={() => nav(`/pack/${packId}/settings`)}>✎</button>
+                  <button onClick={() => nav(`/practice/${packId}/${g.no}?sheet=1`)}>答题卡</button>
+                  {started && <button onClick={() => handleReset(g)}>↺</button>}
+                </div>
               )}
             </div>
           );

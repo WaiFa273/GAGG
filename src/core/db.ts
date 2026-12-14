@@ -171,6 +171,39 @@ export async function ensureGroups(packId: string, groupSize: number): Promise<G
   return list;
 }
 
+export const DEFAULT_GROUP_TITLE = '默认分组';
+
+/** 取或创建「默认分组」（所有未归类题目的归属地） */
+export async function getOrCreateDefaultGroup(packId: string): Promise<Group> {
+  const gs = await db.groups.where('packId').equals(packId).toArray();
+  const exist = gs.find((g) => g.title === DEFAULT_GROUP_TITLE);
+  if (exist) return exist;
+  const nextNo = gs.reduce((m, g) => Math.max(m, g.groupNo), 0) + 1;
+  const id = await db.groups.add({
+    packId,
+    groupNo: nextNo,
+    questionIds: [],
+    title: DEFAULT_GROUP_TITLE,
+    createdAt: Date.now(),
+  });
+  return (await db.groups.get(id))!;
+}
+
+/** 把所有不属于任何分组的题收进「默认分组」 */
+export async function sweepUngrouped(packId: string): Promise<number> {
+  const gs = await db.groups.where('packId').equals(packId).toArray();
+  if (!gs.length) return 0;
+  const inAny = new Set(gs.flatMap((g) => g.questionIds));
+  const all = await db.questions.where('packId').equals(packId).toArray();
+  const orphans = all.filter((q) => !inAny.has(q.id)).sort((a, b) => a.seq - b.seq);
+  if (!orphans.length) return 0;
+  const def = await getOrCreateDefaultGroup(packId);
+  def.questionIds.push(...orphans.map((q) => q.id));
+  def.updatedAt = Date.now();
+  await db.groups.put(def);
+  return orphans.length;
+}
+
 /**
  * 没有自定义名的分组，用组内章节名把 title 落库，
  * 这样分组名是真实数据（可改、可导出），而不是每次临时算出来。
@@ -202,8 +235,11 @@ export async function buildGroups(
   groupSize: number,
   opts: { onlyUnseen?: boolean; onlyWrong?: boolean } = {},
 ): Promise<GroupInfo[]> {
+  await ensureGroups(packId, groupSize);
+  await sweepUngrouped(packId);
   await ensureGroupTitles(packId);
-  const groups = await ensureGroups(packId, groupSize);
+  const groups = await db.groups.where('packId').equals(packId).toArray();
+  groups.sort((a, b) => a.groupNo - b.groupNo);
 
   const qs = await db.questions.where('packId').equals(packId).toArray();
   const byId = new Map(qs.map((q) => [q.id, q]));

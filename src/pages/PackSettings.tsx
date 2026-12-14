@@ -372,8 +372,11 @@ export default function PackSettings() {
         <button className="btn primary block" onClick={() => nav(`/edit/${packId}/__new__`)}>
           ＋ 新建题目
         </button>
+        <button className="btn block" style={{ marginTop: 8 }} onClick={() => nav(`/ai/${packId}`)}>
+          ✨ AI 录入（拍照 / 粘贴）
+        </button>
         <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5, lineHeight: 1.7 }}>
-          新建的题会自动分配到所选分组（默认是默认分组）。
+          新建的题会自动分配到所选分组（默认是默认分组）。AI 录入需要先在设置里配好 API。
         </p>
       </div>
 

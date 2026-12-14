@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { db, getSetting, setSetting, wipeAll } from '../core/db';
+import { getAIConfig, saveAIConfig } from '../core/ai';
 import { importPackFromFile, removePack } from '../core/pack';
 import type { Pack } from '../core/types';
 
@@ -9,6 +10,9 @@ export default function Settings() {
   const [autoNext, setAutoNext] = useState(true);
   const [shuffleQ, setShuffleQ] = useState(false);
   const [shuffleOpt, setShuffleOpt] = useState(false);
+  const [aiBase, setAiBase] = useState('https://api.deepseek.com');
+  const [aiKey, setAiKey] = useState('');
+  const [aiModel, setAiModel] = useState('deepseek-flash');
   const [saved, setSaved] = useState(false);
   const [msg, setMsg] = useState('');
   const [loadingTest, setLoadingTest] = useState(false);
@@ -19,6 +23,12 @@ export default function Settings() {
     setAutoNext(await getSetting<boolean>('autoNext', true));
     setShuffleQ(await getSetting<boolean>('shuffleQuestions', false));
     setShuffleOpt(await getSetting<boolean>('shuffleOptions', false));
+    const ai = await getAIConfig();
+    if (ai) {
+      setAiBase(ai.baseUrl);
+      setAiKey(ai.apiKey);
+      setAiModel(ai.model);
+    }
   }, []);
 
   useEffect(() => {
@@ -157,6 +167,71 @@ export default function Settings() {
             </button>
           </div>
         ))}
+      </div>
+
+      <div className="card">
+        <div className="row between" style={{ marginBottom: 10 }}>
+          <div style={{ fontWeight: 600 }}>AI 录入</div>
+          <span className="muted" style={{ fontSize: 12 }}>
+            {aiKey ? '已配置' : '未配置'}
+          </span>
+        </div>
+
+        <div className="muted" style={{ marginBottom: 6 }}>
+          接口地址
+        </div>
+        <input
+          className="blank-input"
+          value={aiBase}
+          onChange={(e) => setAiBase(e.target.value)}
+          placeholder="https://api.deepseek.com"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+
+        <div className="muted" style={{ margin: '10px 0 6px' }}>
+          API Key
+        </div>
+        <input
+          className="blank-input"
+          type="password"
+          value={aiKey}
+          onChange={(e) => setAiKey(e.target.value)}
+          placeholder="sk-..."
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+
+        <div className="muted" style={{ margin: '10px 0 6px' }}>
+          模型（需支持图片输入）
+        </div>
+        <input
+          className="blank-input"
+          value={aiModel}
+          onChange={(e) => setAiModel(e.target.value)}
+          placeholder="deepseek-flash"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+
+        <button
+          className="btn primary block"
+          style={{ marginTop: 12 }}
+          onClick={async () => {
+            await saveAIConfig({ baseUrl: aiBase, apiKey: aiKey, model: aiModel });
+            setMsg('AI 配置已保存');
+            setTimeout(() => setMsg(''), 1800);
+          }}
+        >
+          保存
+        </button>
+
+        <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5, lineHeight: 1.7 }}>
+          Key 只存在本机，除了你自己填的这个接口地址，不会发往任何地方。
+        </p>
       </div>
 
       <div className="card">

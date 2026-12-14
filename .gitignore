@@ -39,3 +39,8 @@ Thumbs.db
 
 # 发布产物（二进制，不进仓库）
 release/
+
+# 本地密钥（绝不入库）
+.env
+.env.local
+tools/.key

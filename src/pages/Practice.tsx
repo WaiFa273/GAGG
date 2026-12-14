@@ -149,6 +149,11 @@ export default function Practice() {
       : buildView(q, loaded.session.answers.find((a) => a.qid === q.id));
   const graded = v.graded;
   const options = q.type === 'judge' ? JUDGE_OPTIONS : (q.options ?? []);
+  // 选项乱序：按会话里记的顺序显示，字母按位置重排，但判分仍用原始的 k
+  const optOrder = loaded.session.optOrder?.[q.id];
+  const displayOptions = optOrder
+    ? (optOrder.map((k) => options.find((o) => o.k === k)).filter(Boolean) as typeof options)
+    : options;
 
   /** 只更新当前题的界面状态；若 qid 不匹配则先重置 */
   function patch(p: Partial<QView>) {
@@ -313,6 +318,13 @@ export default function Practice() {
         <span className="sub mono-num">
           {idx + 1} / {total}
         </span>
+        <button
+          className="icon-btn"
+          title="背诵模式"
+          onClick={() => nav(`/recite/${packId}/${no}`)}
+        >
+          背
+        </button>
         <button className="icon-btn" title="编辑本题" onClick={() => nav(`/edit/${packId}/${q.id}`)}>
           ✎
         </button>
@@ -334,7 +346,7 @@ export default function Practice() {
 
             {(q.type === 'single' || q.type === 'multi' || q.type === 'judge') && (
               <div className="options">
-                {options.map((o) => {
+                {displayOptions.map((o, oi) => {
                   const picked = v.sel.includes(o.k);
                   const isKey = (q.answer ?? []).includes(o.k);
                   const cls = graded
@@ -346,9 +358,10 @@ export default function Practice() {
                     : picked
                       ? 'sel'
                       : '';
+                  const shown = o.k === 'T' ? '对' : o.k === 'F' ? '错' : optOrder ? String.fromCharCode(65 + oi) : o.k;
                   return (
                     <button key={o.k} className={`opt ${cls}`} onClick={() => pickOption(o.k)}>
-                      <span className="k">{o.k === 'T' ? '对' : o.k === 'F' ? '错' : o.k}</span>
+                      <span className="k">{shown}</span>
                       <span className="body">
                         <RichText text={o.v} packId={packId} />
                       </span>

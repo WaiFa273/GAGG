@@ -114,6 +114,7 @@ export async function toggleStar(qid: string, packId: string): Promise<QStat> {
 export interface GroupInfo {
   groupId: number; // groups 表主键
   no: number; // 显示与路由用的组号
+  label: string; // 展示名：自定义名 > 章节名 > 第 N 组
   questionIds: string[];
   startSeq: number;
   endSeq: number;
@@ -122,6 +123,19 @@ export interface GroupInfo {
   finished: boolean;
   sessionId?: number;
   title?: string;
+}
+
+/**
+ * 分组的展示名。没有自定义名称时用组内题目的章节名，
+ * 比「第 3 组」有信息量得多。
+ */
+export function groupLabel(g: Group, byId: Map<string, Question>): string {
+  const custom = g.title?.trim();
+  if (custom) return custom;
+  const chapters = [...new Set(g.questionIds.map((id) => byId.get(id)?.chapter).filter(Boolean))] as string[];
+  if (chapters.length === 1) return chapters[0];
+  if (chapters.length > 1) return `${chapters[0]} 等 ${chapters.length} 节`;
+  return `第 ${g.groupNo} 组`;
 }
 
 function sameIds(a: string[], b: string[]): boolean {
@@ -202,6 +216,7 @@ export async function buildGroups(
     out.push({
       groupId: g.id!,
       no: g.groupNo,
+      label: groupLabel(g, byId),
       title: g.title,
       questionIds: ids,
       startSeq: seqs[0] ?? 0,

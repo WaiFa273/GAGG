@@ -672,6 +672,9 @@ a {
 
 .group-item .title {
   font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- 错题浏览 ---------- */

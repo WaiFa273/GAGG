@@ -75,6 +75,8 @@ export interface Session {
   finishedAt?: number;
   groupIndex?: number; // 分组视图中的组序号，仅用于显示
   groupId?: number; // 关联的分组（groups 表主键），分组内容变动时用来对齐
+  /** 选项乱序：qid -> 原本的选项 key 顺序（显示时按位置重排字母，判分仍用原 key） */
+  optOrder?: Record<string, string[]>;
 }
 
 /**

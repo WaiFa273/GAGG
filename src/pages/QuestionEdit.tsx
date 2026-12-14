@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { db, groupOfQuestion, moveQuestionToGroup } from '../core/db';
+import { db, groupOfQuestion, groupLabel, moveQuestionToGroup } from '../core/db';
 import { DIFF_LABEL, QTYPE_LABEL, type Group, type QType, type Question } from '../core/types';
 
 const TYPES: QType[] = ['single', 'multi', 'judge', 'fill', 'essay'];
 const DIFFS = [1, 2, 3];
+
+type GroupWithLabel = Group & { label: string };
 
 export default function QuestionEdit() {
   const { packId = '', qid = '' } = useParams();
@@ -12,7 +14,7 @@ export default function QuestionEdit() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [q, setQ] = useState<Question | null>(null);
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [groups, setGroups] = useState<GroupWithLabel[]>([]);
   const [groupId, setGroupId] = useState<number | 'none'>('none');
   const [newGroupName, setNewGroupName] = useState('');
   const [creating, setCreating] = useState(false);
@@ -24,8 +26,10 @@ export default function QuestionEdit() {
       const one = await db.questions.get(qid);
       setQ(one ?? null);
       const gs = await db.groups.where('packId').equals(packId).toArray();
+      const qs = await db.questions.bulkGet(gs.flatMap((g) => g.questionIds));
+      const byId = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
       gs.sort((a, b) => a.groupNo - b.groupNo);
-      setGroups(gs);
+      setGroups(gs.map((g) => ({ ...g, label: groupLabel(g, byId) })));
       const cur = await groupOfQuestion(packId, qid);
       setGroupId(cur?.id ?? 'none');
     })();
@@ -399,7 +403,7 @@ export default function QuestionEdit() {
           <option value="none">不归入任何分组</option>
           {groups.map((g) => (
             <option key={g.id} value={String(g.id)}>
-              {g.title?.trim() || `第 ${g.groupNo} 组`}（{g.questionIds.length} 题）
+              {g.label}（{g.questionIds.length} 题）
             </option>
           ))}
           <option value="__new">＋ 新建分组…</option>

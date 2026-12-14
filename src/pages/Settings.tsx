@@ -7,6 +7,8 @@ export default function Settings() {
   const [packs, setPacks] = useState<Pack[]>([]);
   const [groupSize, setGroupSize] = useState(0); // 0 = 跟随题库自带值
   const [autoNext, setAutoNext] = useState(true);
+  const [shuffleQ, setShuffleQ] = useState(false);
+  const [shuffleOpt, setShuffleOpt] = useState(false);
   const [saved, setSaved] = useState(false);
   const [msg, setMsg] = useState('');
   const [loadingTest, setLoadingTest] = useState(false);
@@ -15,6 +17,8 @@ export default function Settings() {
     setPacks(await db.packs.toArray());
     setGroupSize(await getSetting<number>('groupSize', 0));
     setAutoNext(await getSetting<boolean>('autoNext', true));
+    setShuffleQ(await getSetting<boolean>('shuffleQuestions', false));
+    setShuffleOpt(await getSetting<boolean>('shuffleOptions', false));
   }, []);
 
   useEffect(() => {
@@ -33,6 +37,18 @@ export default function Settings() {
     const v = !autoNext;
     setAutoNext(v);
     await setSetting('autoNext', v);
+  }
+
+  async function toggleShuffleQ() {
+    const v = !shuffleQ;
+    setShuffleQ(v);
+    await setSetting('shuffleQuestions', v);
+  }
+
+  async function toggleShuffleOpt() {
+    const v = !shuffleOpt;
+    setShuffleOpt(v);
+    await setSetting('shuffleOptions', v);
   }
 
   async function loadTestPack() {
@@ -102,6 +118,45 @@ export default function Settings() {
             {autoNext ? '开启' : '关闭'}
           </button>
         </div>
+      </div>
+
+      <div className="card">
+        <div style={{ fontWeight: 600, marginBottom: 10 }}>乱序</div>
+        {[
+          {
+            on: shuffleQ,
+            toggle: toggleShuffleQ,
+            title: '题目乱序',
+            desc: '每组开始练习时打乱题目顺序（已在进行的练习不受影响）',
+          },
+          {
+            on: shuffleOpt,
+            toggle: toggleShuffleOpt,
+            title: '选项乱序',
+            desc: '打乱选项顺序并重排字母，答案仍按原选项判分',
+          },
+        ].map((row) => (
+          <div key={row.title} className="row between" style={{ padding: '8px 0' }}>
+            <div className="grow">
+              <div style={{ fontWeight: 550 }}>{row.title}</div>
+              <div className="muted" style={{ fontSize: 12.5 }}>
+                {row.desc}
+              </div>
+            </div>
+            <button
+              className="btn"
+              style={{
+                minHeight: 34,
+                padding: '0 14px',
+                fontSize: 13,
+                ...(row.on ? { background: 'var(--primary)', color: '#fff' } : { background: 'var(--surface-2)' }),
+              }}
+              onClick={row.toggle}
+            >
+              {row.on ? '开启' : '关闭'}
+            </button>
+          </div>
+        ))}
       </div>
 
       <div className="card">

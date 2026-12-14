@@ -133,9 +133,9 @@ export default function Course() {
               <button className="group-main" onClick={() => nav(`/practice/${packId}/${g.no}`)}>
                 <span className="no">{g.no}</span>
                 <span className="grow">
-                  <div className="title">第 {g.no} 组</div>
+                  <div className="title">{g.label}</div>
                   <div className="muted">
-                    第 {g.startSeq}–{g.endSeq} 题 · {status}
+                    第 {g.no} 组 · {g.startSeq === g.endSeq ? `第 ${g.startSeq} 题` : `第 ${g.startSeq}–${g.endSeq} 题`} · {status}
                   </div>
                 </span>
                 <span className="muted">›</span>

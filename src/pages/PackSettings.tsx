@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { db, deleteGroup, effectiveGroupSize, regroup, renameGroup } from '../core/db';
+import { strToU8, zipSync } from 'fflate';
+import { db, deleteGroup, effectiveGroupSize, groupLabel, regroup, renameGroup } from '../core/db';
 import { removePack } from '../core/pack';
-import type { Group, Pack } from '../core/types';
+import type { Group, Pack, Question } from '../core/types';
+
+type GroupWithLabel = Group & { label: string };
 
 export default function PackSettings() {
   const { packId = '' } = useParams();
@@ -10,7 +13,7 @@ export default function PackSettings() {
   const [pack, setPack] = useState<Pack | null>(null);
   const [title, setTitle] = useState('');
   const [size, setSize] = useState(10);
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [groups, setGroups] = useState<GroupWithLabel[]>([]);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<number | null>(null);
@@ -23,8 +26,10 @@ export default function PackSettings() {
     setTitle(p.title);
     setSize(await effectiveGroupSize(p));
     const gs = await db.groups.where('packId').equals(packId).toArray();
+    const qs = await db.questions.bulkGet(gs.flatMap((g) => g.questionIds));
+    const byId = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
     gs.sort((a, b) => a.groupNo - b.groupNo);
-    setGroups(gs);
+    setGroups(gs.map((g) => ({ ...g, label: groupLabel(g, byId) })));
   }, [packId]);
 
   useEffect(() => {
@@ -87,6 +92,75 @@ export default function PackSettings() {
     setRenaming(null);
     setNameDraft('');
     await load();
+  }
+
+  /** 把当前题库原样打包成 .gagg（含分组与图片） */
+  async function exportPack() {
+    if (!pack) return;
+    setBusy(true);
+    setMsg('正在打包…');
+    try {
+      const qs = await db.questions.where('packId').equals(packId).toArray();
+      qs.sort((a, b) => a.seq - b.seq);
+      const gs = await db.groups.where('packId').equals(packId).toArray();
+      gs.sort((a, b) => a.groupNo - b.groupNo);
+      const imgs = await db.images.where('packId').equals(packId).toArray();
+
+      const files: Record<string, Uint8Array> = {};
+      files['manifest.json'] = strToU8(
+        JSON.stringify(
+          {
+            format: 'gagg/1',
+            packId: pack.id,
+            title: pack.title,
+            course: pack.course,
+            version: pack.version,
+            groupSize: pack.groupSize,
+            count: qs.length,
+            createdAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+      );
+      // 导出时去掉 packId（导入端会按目标重新设置）
+      files['questions.jsonl'] = strToU8(
+        qs.map((q) => JSON.stringify({ ...q, packId: undefined })).join('\n') + '\n',
+      );
+      if (gs.length) {
+        files['groups.json'] = strToU8(
+          JSON.stringify(
+            gs.map((g) => ({
+              groupNo: g.groupNo,
+              questionIds: g.questionIds,
+              ...(g.title ? { title: g.title } : {}),
+            })),
+            null,
+            2,
+          ),
+        );
+      }
+      for (const im of imgs) {
+        const path = im.key.replace(`${packId}:`, '');
+        files[path] = new Uint8Array(await im.blob.arrayBuffer());
+      }
+
+      const zipped = zipSync(files, { level: 6 });
+      const blob = new Blob([new Uint8Array(zipped)], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${pack.id}.gagg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setMsg(`已导出 ${pack.id}.gagg（${qs.length} 题）`);
+    } catch (e) {
+      setMsg(`导出失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function doRemove() {
@@ -205,7 +279,7 @@ export default function PackSettings() {
             ) : (
               <>
                 <div className="grow">
-                  <div>{g.title?.trim() || `第 ${g.groupNo} 组`}</div>
+                  <div>{g.label}</div>
                   <div className="muted">
                     {g.questionIds.length} 题{g.title ? ` · 组号 ${g.groupNo}` : ''}
                   </div>
@@ -248,6 +322,17 @@ export default function PackSettings() {
           <br />
           导入时间：{new Date(pack.importedAt).toLocaleString('zh-CN')}
         </div>
+      </div>
+
+      <div className="card">
+        <div style={{ fontWeight: 600, marginBottom: 10 }}>导出</div>
+        <button className="btn block" onClick={exportPack} disabled={busy}>
+          {busy ? '处理中…' : '导出 gagg 题库包'}
+        </button>
+        <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5, lineHeight: 1.7 }}>
+          把当前题库（含分组与图片）打包成 .gagg，可以发给别人或备份。
+          在手机上导出后，文件通常落在「下载」目录。
+        </p>
       </div>
 
       <div className="card">

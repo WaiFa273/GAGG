@@ -9,6 +9,7 @@ import Wrong from './pages/Wrong';
 import Settings from './pages/Settings';
 import PackSettings from './pages/PackSettings';
 import QuestionEdit from './pages/QuestionEdit';
+import Recite from './pages/Recite';
 
 function Tabs() {
   const { pathname } = useLocation();
@@ -93,6 +94,7 @@ export function App() {
           <Route path="/course/:packId" element={<Course />} />
           <Route path="/pack/:packId/settings" element={<PackSettings />} />
           <Route path="/edit/:packId/:qid" element={<QuestionEdit />} />
+          <Route path="/recite/:packId/:no" element={<Recite />} />
           <Route path="/practice/:packId/:no" element={<Practice />} />
           <Route path="/wrong" element={<Wrong />} />
           <Route path="/settings" element={<Settings />} />

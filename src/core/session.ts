@@ -1,4 +1,4 @@
-import { db, ensureGroups } from './db';
+import { db, ensureGroups, getSetting } from './db';
 import type { QStat, Question, Session, SessionAnswer } from './types';
 
 export interface LoadedSession {
@@ -16,6 +16,15 @@ function sameIds(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
 /** 分组练习：按 groups 表取该组题目，优先复用已有会话，保证断点续做 */
@@ -69,21 +78,38 @@ export async function resolveGroupSession(
     return { session: target, questions };
   }
 
+  const shuffleQ = await getSetting<boolean>('shuffleQuestions', false);
+  const shuffleOpt = await getSetting<boolean>('shuffleOptions', false);
+  const orderedIds = shuffleQ && ids.length > 1 ? shuffle(ids) : ids;
+
+  const optOrder: Record<string, string[]> = {};
+  if (shuffleOpt) {
+    for (const one of questions) {
+      if (one.options && one.options.length > 1) {
+        optOrder[one.id] = shuffle(one.options.map((o) => o.k));
+      }
+    }
+  }
+
   const session: Session = {
     packId,
     kind: 'group',
     title: g.title?.trim() || `第 ${groupNo} 组`,
     filter: { groupNo, groupId: g.id },
-    questionIds: ids,
+    questionIds: orderedIds,
     cursor: 0,
     answers: [],
     startedAt: Date.now(),
     groupIndex: groupNo - 1,
     groupId: g.id,
+    ...(Object.keys(optOrder).length ? { optOrder } : {}),
   };
   const id = await db.sessions.add(session);
   session.id = id;
-  return { session, questions };
+
+  const qmap = new Map(questions.map((x) => [x.id, x]));
+  const orderedQuestions = orderedIds.map((qid) => qmap.get(qid)!).filter(Boolean);
+  return { session, questions: orderedQuestions };
 }
 
 /** 错题重练：按 groupSize 切组，groupNo 从 1 开始 */

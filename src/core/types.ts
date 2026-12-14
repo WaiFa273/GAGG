@@ -74,6 +74,22 @@ export interface Session {
   startedAt: number;
   finishedAt?: number;
   groupIndex?: number; // 分组视图中的组序号，仅用于显示
+  groupId?: number; // 关联的分组（groups 表主键），分组内容变动时用来对齐
+}
+
+/**
+ * 分组：持久化的题目分组，可手动编辑。
+ * 旧版本是「按 seq 切片」算出来的虚拟分组，v2 起改为实体表，
+ * 因此每个组可以有任意题目、任意数量。
+ */
+export interface Group {
+  id?: number;
+  packId: string;
+  groupNo: number; // 1 基，显示与路由用
+  questionIds: string[];
+  title?: string; // 可选自定义名
+  createdAt: number;
+  updatedAt?: number;
 }
 
 /** 已导入的题库包 */

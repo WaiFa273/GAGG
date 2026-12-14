@@ -156,12 +156,46 @@ export async function importPackFromFile(file: File): Promise<ImportReport> {
     parsed.push({ ...q, packId: manifest.course });
   });
 
+  // 可选：包内自带分组定义（groups.json），没有就按 groupSize 自动切
+  let groupDefs: { groupNo: number; questionIds: string[]; title?: string }[] | null = null;
+  const groupsRaw = entries['groups.json'];
+  if (groupsRaw) {
+    try {
+      const arr = JSON.parse(strFromU8(groupsRaw));
+      if (Array.isArray(arr)) groupDefs = arr;
+      else issues.push({ level: 'warn', message: 'groups.json 不是数组，已忽略' });
+    } catch {
+      issues.push({ level: 'warn', message: 'groups.json 解析失败，将按每组题数自动分组' });
+    }
+  }
+
   // 图片引用完整性
   for (const q of parsed) {
     const refs = [...q.stem.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]);
     for (const r of refs) {
       if (!entries[r]) issues.push({ level: 'error', id: q.id, message: `图片缺失 ${r}` });
     }
+  }
+
+  // 分组定义与题目对齐：剔除不存在的题号、重复组号、空组
+  if (groupDefs) {
+    const valid = new Set(parsed.map((q) => q.id));
+    const seenNo = new Set<number>();
+    groupDefs = groupDefs.filter((g, i) => {
+      if (typeof g?.groupNo !== 'number' || seenNo.has(g.groupNo)) {
+        issues.push({ level: 'warn', message: `groups.json 第 ${i + 1} 项组号非法或重复，已忽略` });
+        return false;
+      }
+      seenNo.add(g.groupNo);
+      const ids = (Array.isArray(g.questionIds) ? g.questionIds : []).filter((id) => valid.has(id));
+      if (!ids.length) {
+        issues.push({ level: 'warn', message: `第 ${g.groupNo} 组没有有效题目，已忽略` });
+        return false;
+      }
+      g.questionIds = ids;
+      return true;
+    });
+    if (!groupDefs.length) groupDefs = null;
   }
 
   const errors = issues.filter((i) => i.level === 'error');
@@ -180,10 +214,23 @@ export async function importPackFromFile(file: File): Promise<ImportReport> {
     importedAt: Date.now(),
   };
 
-  await db.transaction('rw', db.packs, db.questions, db.images, async () => {
+  await db.transaction('rw', [db.packs, db.questions, db.images, db.groups], async () => {
     // 覆盖式导入：先清旧题与图片，保留 stats（qid 不变则答题记录延续）
     await db.questions.where('packId').equals(packId).delete();
     await db.images.where('packId').equals(packId).delete();
+    // 分组由题目派生，一并清掉，下次访问按新的 groupSize 重建
+    await db.groups.where('packId').equals(packId).delete();
+    if (groupDefs) {
+      await db.groups.bulkAdd(
+        groupDefs.map((g) => ({
+          packId,
+          groupNo: g.groupNo,
+          questionIds: g.questionIds,
+          ...(g.title ? { title: g.title } : {}),
+          createdAt: Date.now(),
+        })),
+      );
+    }
     await db.questions.bulkPut(parsed.map((q) => ({ ...q, packId })));
     const imgs = Object.keys(entries)
       .filter((k) => k.startsWith('img/'))
@@ -200,13 +247,18 @@ export async function importPackFromFile(file: File): Promise<ImportReport> {
 }
 
 export async function removePack(packId: string) {
-  await db.transaction('rw', db.packs, db.questions, db.images, db.stats, db.sessions, async () => {
-    await db.questions.where('packId').equals(packId).delete();
-    await db.images.where('packId').equals(packId).delete();
-    await db.stats.where('packId').equals(packId).delete();
-    await db.sessions.where('packId').equals(packId).delete();
-    await db.packs.delete(packId);
-  });
+  await db.transaction(
+    'rw',
+    [db.packs, db.questions, db.images, db.stats, db.sessions, db.groups],
+    async () => {
+      await db.questions.where('packId').equals(packId).delete();
+      await db.images.where('packId').equals(packId).delete();
+      await db.stats.where('packId').equals(packId).delete();
+      await db.sessions.where('packId').equals(packId).delete();
+      await db.groups.where('packId').equals(packId).delete();
+      await db.packs.delete(packId);
+    },
+  );
 }
 
 export function qtypeOf(v: string): QType {

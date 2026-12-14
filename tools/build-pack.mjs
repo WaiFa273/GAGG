@@ -48,6 +48,17 @@ const files = {
   'questions.jsonl': strToU8(jsonl),
 };
 
+// 分组定义（可选）：内容形如 [{groupNo, questionIds, title?}]
+let groupCount = 0;
+const groupFile = path.join(dir, 'groups.json');
+if (fs.existsSync(groupFile)) {
+  const defs = JSON.parse(fs.readFileSync(groupFile, 'utf8'));
+  if (Array.isArray(defs) && defs.length) {
+    files['groups.json'] = strToU8(JSON.stringify(defs, null, 2));
+    groupCount = defs.length;
+  }
+}
+
 let imgCount = 0;
 const imgDir = path.join(dir, 'img');
 if (fs.existsSync(imgDir)) {
@@ -65,4 +76,6 @@ fs.writeFileSync(outFile, out);
 
 const kb = (n) => (n / 1024).toFixed(1) + ' KB';
 console.log(`打包完成 → ${outFile}`);
-console.log(`  ${manifest.title} v${manifest.version} · ${count} 题 · ${imgCount} 张图 · ${kb(out.length)}`);
+console.log(
+  `  ${manifest.title} v${manifest.version} · ${count} 题 · ${groupCount ? `${groupCount} 组 · ` : ''}${imgCount} 张图 · ${kb(out.length)}`,
+);

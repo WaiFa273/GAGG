@@ -43,7 +43,7 @@ export default function Course() {
         `· 错题池、收藏不受影响`,
     );
     if (!ok) return;
-    await resetGroupProgress(packId, g.questionIds);
+    await resetGroupProgress(packId, g.questionIds, g.groupId);
     setTick((v) => v + 1);
   }
 
@@ -66,6 +66,13 @@ export default function Course() {
         </button>
         <h1 style={{ fontSize: 17 }}>{pack.title}</h1>
         <span className="sub">{pack.count} 题</span>
+        <button
+          className="icon-btn"
+          title="题库设置"
+          onClick={() => nav(`/pack/${packId}/settings`)}
+        >
+          ⋯
+        </button>
       </header>
 
       {summary && (

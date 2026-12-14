@@ -1,12 +1,13 @@
 import Dexie, { type Table } from 'dexie';
 import { DEFAULT_GROUP_SIZE } from './types';
-import type { Pack, PackImage, QStat, Question, Session, Setting } from './types';
+import type { Group, Pack, PackImage, QStat, Question, Session, Setting } from './types';
 
 class GaggDB extends Dexie {
   packs!: Table<Pack, string>;
   questions!: Table<Question, string>;
   stats!: Table<QStat, string>;
   sessions!: Table<Session, number>;
+  groups!: Table<Group, number>;
   images!: Table<PackImage, string>;
   settings!: Table<Setting, string>;
 
@@ -22,6 +23,32 @@ class GaggDB extends Dexie {
       images: 'key, packId',
       settings: 'key',
     });
+
+    // v2：分组从「按 seq 切片的虚拟视图」改为实体表，支持任意组合与手动编辑
+    this.version(2)
+      .stores({
+        groups: '++id, packId, [packId+groupNo]',
+        sessions: '++id, packId, kind, finishedAt, groupId',
+      })
+      .upgrade(async (tx) => {
+        const packs = await tx.table('packs').toArray();
+        const questions = await tx.table('questions').toArray();
+        const groups = tx.table('groups');
+        for (const p of packs) {
+          const qs = questions
+            .filter((q) => q.packId === p.id)
+            .sort((a, b) => a.seq - b.seq);
+          const size = p.groupSize > 0 ? p.groupSize : DEFAULT_GROUP_SIZE;
+          for (let i = 0, no = 1; i < qs.length; i += size, no++) {
+            await groups.add({
+              packId: p.id,
+              groupNo: no,
+              questionIds: qs.slice(i, i + size).map((q) => q.id),
+              createdAt: Date.now(),
+            });
+          }
+        }
+      });
   }
 }
 
@@ -82,66 +109,162 @@ export async function toggleStar(qid: string, packId: string): Promise<QStat> {
   return s;
 }
 
-/* ---------------- 分组视图（核心） ---------------- */
+/* ---------------- 分组（持久化实体） ---------------- */
 
 export interface GroupInfo {
-  index: number; // 0 基
-  no: number; // 1 基，显示用
+  groupId: number; // groups 表主键
+  no: number; // 显示与路由用的组号
   questionIds: string[];
-  startSeq: number; // 组内首题的 seq，用于显示「第 1-50 题」
+  startSeq: number;
   endSeq: number;
-  done: number; // 已答数
+  done: number;
   correct: number;
   finished: boolean;
   sessionId?: number;
+  title?: string;
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 /**
- * 分组是视图，不是数据。
- * 取题 → 按 seq 升序 → 每 groupSize 条切一刀。
+ * 取该题库的分组；没有就按 groupSize 现切并落库。
+ * 兼容两种情况：v1 升级上来的老库（迁移时已写好）、以及新导入但没带分组定义的包。
  */
+export async function ensureGroups(packId: string, groupSize: number): Promise<Group[]> {
+  const exist = await db.groups.where('packId').equals(packId).toArray();
+  if (exist.length) return exist.sort((a, b) => a.groupNo - b.groupNo);
+
+  const qs = await db.questions.where('packId').equals(packId).toArray();
+  qs.sort((a, b) => a.seq - b.seq);
+  const size = groupSize > 0 ? groupSize : DEFAULT_GROUP_SIZE;
+
+  const list: Group[] = [];
+  for (let i = 0, no = 1; i < qs.length; i += size, no++) {
+    list.push({
+      packId,
+      groupNo: no,
+      questionIds: qs.slice(i, i + size).map((q) => q.id),
+      createdAt: Date.now(),
+    });
+  }
+  if (!list.length) return [];
+  const ids = (await db.groups.bulkAdd(list, { allKeys: true })) as number[];
+  list.forEach((g, i) => (g.id = ids[i]));
+  return list;
+}
+
+/** 分组视图：读实体分组 + 关联会话，算出每组的完成度 */
 export async function buildGroups(
   packId: string,
   groupSize: number,
   opts: { onlyUnseen?: boolean; onlyWrong?: boolean } = {},
 ): Promise<GroupInfo[]> {
-  let qs = await db.questions.where('packId').equals(packId).toArray();
-  qs.sort((a, b) => a.seq - b.seq);
+  const groups = await ensureGroups(packId, groupSize);
 
-  if (opts.onlyUnseen || opts.onlyWrong) {
-    const stats = await db.stats.bulkGet(qs.map((q) => q.id));
-    qs = qs.filter((_, i) => {
-      const s = stats[i];
-      if (opts.onlyUnseen && s && s.attempts > 0) return false;
-      if (opts.onlyWrong && (!s || s.wrongCount === 0 || s.mastered === 1)) return false;
-      return true;
-    });
-  }
+  const qs = await db.questions.where('packId').equals(packId).toArray();
+  const byId = new Map(qs.map((q) => [q.id, q]));
 
   const sessions = await db.sessions.where('packId').equals(packId).toArray();
-  const bySession = new Map<number, Session>();
-  for (const s of sessions) bySession.set(s.id!, s);
+  const byGroup = new Map<number, Session>();
+  const legacy: Session[] = [];
+  for (const s of sessions) {
+    if (s.kind !== 'group') continue;
+    if (s.groupId !== undefined) byGroup.set(s.groupId, s);
+    else legacy.push(s);
+  }
 
-  const groups: GroupInfo[] = [];
-  for (let i = 0; i < qs.length; i += groupSize) {
-    const slice = qs.slice(i, i + groupSize);
-    const ids = slice.map((q) => q.id);
-    const matched = sessions.find(
-      (s) => s.kind === 'group' && s.questionIds.length === ids.length && s.questionIds[0] === ids[0],
-    );
-    groups.push({
-      index: i / groupSize,
-      no: i / groupSize + 1,
+  let statMap: Map<string, QStat> | null = null;
+  if (opts.onlyUnseen || opts.onlyWrong) {
+    const all = await db.stats.where('packId').equals(packId).toArray();
+    statMap = new Map(all.map((s) => [s.qid, s]));
+  }
+
+  const out: GroupInfo[] = [];
+  for (const g of groups) {
+    let ids = g.questionIds.filter((id) => byId.has(id));
+    if (statMap && opts.onlyUnseen) ids = ids.filter((id) => (statMap!.get(id)?.attempts ?? 0) === 0);
+    if (statMap && opts.onlyWrong) {
+      ids = ids.filter((id) => {
+        const s = statMap!.get(id);
+        return !!s && s.wrongCount > 0 && s.mastered === 0;
+      });
+    }
+    // 只看未做 / 只看错题时，空组直接不显示
+    if (!ids.length && statMap) continue;
+
+    const seqs = ids.map((id) => byId.get(id)!.seq);
+    const sess = (g.id !== undefined ? byGroup.get(g.id) : undefined) ?? legacy.find((s) => sameIds(s.questionIds, ids));
+
+    out.push({
+      groupId: g.id!,
+      no: g.groupNo,
+      title: g.title,
       questionIds: ids,
-      startSeq: slice[0].seq,
-      endSeq: slice[slice.length - 1].seq,
-      done: matched ? matched.answers.length : 0,
-      correct: matched ? matched.answers.filter((a) => a.correct).length : 0,
-      finished: !!matched?.finishedAt,
-      sessionId: matched?.id,
+      startSeq: seqs[0] ?? 0,
+      endSeq: seqs[seqs.length - 1] ?? 0,
+      done: sess ? sess.answers.length : 0,
+      correct: sess ? sess.answers.filter((a) => a.correct).length : 0,
+      finished: !!sess?.finishedAt,
+      sessionId: sess?.id,
     });
   }
-  return groups;
+  return out;
+}
+
+/** 按新尺寸重新切分（重建所有组；旧会话解除绑定，改按题目 id 匹配） */
+export async function regroup(packId: string, groupSize: number): Promise<number> {
+  const qs = await db.questions.where('packId').equals(packId).toArray();
+  qs.sort((a, b) => a.seq - b.seq);
+  const size = Math.max(1, groupSize);
+
+  await db.transaction('rw', [db.groups, db.sessions], async () => {
+    await db.groups.where('packId').equals(packId).delete();
+
+    // 分组重建后旧 groupId 已失效，清掉引用；切片一致的会话仍能按 id 列表匹配上
+    const sessions = await db.sessions.where('packId').equals(packId).toArray();
+    for (const s of sessions) {
+      if (s.kind === 'group' && s.groupId !== undefined) {
+        delete s.groupId;
+        if (s.id !== undefined) await db.sessions.put(s);
+      }
+    }
+
+    const list: Group[] = [];
+    for (let i = 0, no = 1; i < qs.length; i += size, no++) {
+      list.push({
+        packId,
+        groupNo: no,
+        questionIds: qs.slice(i, i + size).map((q) => q.id),
+        createdAt: Date.now(),
+      });
+    }
+    if (list.length) await db.groups.bulkAdd(list);
+  });
+
+  return Math.ceil(qs.length / size);
+}
+
+/** 保存单个分组的题目列表 */
+export async function updateGroupQuestions(groupId: number, questionIds: string[]): Promise<void> {
+  const g = await db.groups.get(groupId);
+  if (!g) return;
+  g.questionIds = questionIds;
+  g.updatedAt = Date.now();
+  await db.groups.put(g);
+}
+
+export async function createGroup(packId: string, questionIds: string[], title?: string): Promise<number> {
+  const all = await db.groups.where('packId').equals(packId).toArray();
+  const nextNo = all.reduce((m, g) => Math.max(m, g.groupNo), 0) + 1;
+  return db.groups.add({ packId, groupNo: nextNo, questionIds, title, createdAt: Date.now() });
+}
+
+export async function deleteGroup(groupId: number): Promise<void> {
+  await db.groups.delete(groupId);
 }
 
 /** 课程整体进度 */

@@ -12,6 +12,8 @@ content/*.gagg
 # 调试与临时文件
 .shots/
 .dist-test/
+tmp/
+backup/
 *.log
 
 # 题库素材（体积大，且多为临时截图）

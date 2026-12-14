@@ -61,6 +61,12 @@ JSON
 # 查看
 node tools/gagg-tool.mjs list --course <key>
 
+# 分组（可选，不配就按 groupSize 自动切）
+node tools/gagg-tool.mjs group-gen  --course <key> --size 10          # 按尺寸生成
+node tools/gagg-tool.mjs group-list --course <key>                    # 查看分组与漏网题目
+node tools/gagg-tool.mjs group-move --course <key> --from 1 --to 2 --ids q1,q2
+node tools/gagg-tool.mjs group-set  --course <key> --file groups.json # 直接写入自定义分组
+
 # 撤回上一题（录错了用这个）
 node tools/gagg-tool.mjs undo --course <key>
 
@@ -98,6 +104,28 @@ node tools/gagg-tool.mjs finalize --course <key>
 ```
 
 返回 `ok:false` 就按 `hint` 修正后重试，**不要跳过**。
+
+### 分组定义（可选）
+
+默认按 `groupSize` 自动切片。如果要「每组题数不同」或「任意组合」，生成一份 `groups.json`：
+
+```bash
+node tools/gagg-tool.mjs group-gen  --course <key> --size 10
+node tools/gagg-tool.mjs group-move --course <key> --from 1 --to 2 --ids q1,q2
+```
+
+文件放在 `content/<course>/groups.json`：
+
+```json
+[
+  { "groupNo": 1, "questionIds": ["q1","q2","q3"] },
+  { "groupNo": 2, "questionIds": ["q4","q5"] }
+]
+```
+
+`finalize` 时会打进 `.gagg`，App 导入后按这个分组显示；没有这个文件就按 `groupSize` 自动切。
+
+**新增题目后要重新 `group-gen`**（或手动补进 groups.json），否则新题不属于任何组。`group-list` 会报 `ungrouped` 数量。
 
 > 想先看完整示例：`tools/ingest-probability.mjs` 是两道真实题（含公式、块级公式、解析）的录入脚本，字段写法可以直接照抄。
 

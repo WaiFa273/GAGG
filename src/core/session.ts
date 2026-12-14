@@ -1,4 +1,4 @@
-import { db } from './db';
+import { db, ensureGroups } from './db';
 import type { QStat, Question, Session, SessionAnswer } from './types';
 
 export interface LoadedSession {
@@ -18,38 +18,72 @@ function sameIds(a: string[], b: string[]): boolean {
   return true;
 }
 
-/** 分组练习：优先复用未完成会话，保证断点续做 */
+/** 分组练习：按 groups 表取该组题目，优先复用已有会话，保证断点续做 */
 export async function resolveGroupSession(
   packId: string,
   groupNo: number,
   groupSize: number,
 ): Promise<LoadedSession> {
-  const all = await questionsOf(packId);
-  const slice = all.slice((groupNo - 1) * groupSize, groupNo * groupSize);
+  const groups = await db.groups.where('packId').equals(packId).toArray();
+  // 题库还没分组（新导入 / 老库升级后尚未访问），现场切一次
+  const list = groups.length ? groups.sort((a, b) => a.groupNo - b.groupNo) : await ensureGroups(packId, groupSize);
+  const g = list.find((x) => x.groupNo === groupNo);
 
-  const exist = (await db.sessions.where('packId').equals(packId).toArray()).find(
-    (s) => s.kind === 'group' && sameIds(s.questionIds, slice.map((q) => q.id)),
-  );
+  if (!g || g.id === undefined) {
+    const session: Session = {
+      packId,
+      kind: 'group',
+      title: `第 ${groupNo} 组`,
+      filter: { groupNo },
+      questionIds: [],
+      cursor: 0,
+      answers: [],
+      startedAt: Date.now(),
+      groupIndex: groupNo - 1,
+    };
+    const id = await db.sessions.add(session);
+    session.id = id;
+    return { session, questions: [] };
+  }
 
-  if (exist) {
-    const map = new Map(slice.map((q) => [q.id, q]));
-    return { session: exist, questions: slice.filter((q) => map.has(q.id)) };
+  const qs = await db.questions.bulkGet(g.questionIds);
+  const map = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
+  const ids = g.questionIds.filter((id) => map.has(id));
+  const questions = ids.map((id) => map.get(id)!);
+
+  const sessions = await db.sessions.where('packId').equals(packId).toArray();
+  const target =
+    sessions.find((s) => s.kind === 'group' && s.groupId === g.id) ??
+    sessions.find((s) => s.kind === 'group' && s.groupId === undefined && sameIds(s.questionIds, ids));
+
+  if (target) {
+    // 分组被编辑过：保留仍在本组里的题的作答，其余丢弃，游标夹紧
+    if (!sameIds(target.questionIds, ids)) {
+      target.questionIds = ids;
+      target.answers = target.answers.filter((a) => ids.includes(a.qid));
+      target.cursor = Math.min(target.cursor, Math.max(0, ids.length - 1));
+      delete target.finishedAt;
+    }
+    if (target.groupId !== g.id) target.groupId = g.id;
+    if (target.id !== undefined) await db.sessions.put(target);
+    return { session: target, questions };
   }
 
   const session: Session = {
     packId,
     kind: 'group',
-    title: `第 ${groupNo} 组`,
-    filter: { groupNo, groupSize },
-    questionIds: slice.map((q) => q.id),
+    title: g.title?.trim() || `第 ${groupNo} 组`,
+    filter: { groupNo, groupId: g.id },
+    questionIds: ids,
     cursor: 0,
     answers: [],
     startedAt: Date.now(),
     groupIndex: groupNo - 1,
+    groupId: g.id,
   };
   const id = await db.sessions.add(session);
   session.id = id;
-  return { session, questions: slice };
+  return { session, questions };
 }
 
 /** 错题重练：按 groupSize 切组，groupNo 从 1 开始 */
@@ -163,9 +197,16 @@ export async function resetSession(sessionId: number): Promise<void> {
  *
  * @returns 实际更新了多少道题的统计
  */
-export async function resetGroupProgress(packId: string, questionIds: string[]): Promise<number> {
+export async function resetGroupProgress(
+  packId: string,
+  questionIds: string[],
+  groupId?: number,
+): Promise<number> {
   const sessions = await db.sessions.where('packId').equals(packId).toArray();
-  const target = sessions.find((s) => s.kind === 'group' && sameIds(s.questionIds, questionIds));
+  const target =
+    groupId !== undefined
+      ? sessions.find((s) => s.kind === 'group' && s.groupId === groupId)
+      : sessions.find((s) => s.kind === 'group' && sameIds(s.questionIds, questionIds));
   if (target?.id !== undefined) await db.sessions.delete(target.id);
 
   const stats = await db.stats.bulkGet(questionIds);

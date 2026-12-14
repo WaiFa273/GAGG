@@ -7,6 +7,7 @@ import Course from './pages/Course';
 import Practice from './pages/Practice';
 import Wrong from './pages/Wrong';
 import Settings from './pages/Settings';
+import PackSettings from './pages/PackSettings';
 
 function Tabs() {
   const { pathname } = useLocation();
@@ -89,6 +90,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/course/:packId" element={<Course />} />
+          <Route path="/pack/:packId/settings" element={<PackSettings />} />
           <Route path="/practice/:packId/:no" element={<Practice />} />
           <Route path="/wrong" element={<Wrong />} />
           <Route path="/settings" element={<Settings />} />

@@ -2,7 +2,7 @@
   "format": "gagg/1",
   "packId": "test",
   "title": "Test 示例题库 · 全题型",
-  "course": "misc",
-  "version": "2026-12-13",
+  "course": "test",
+  "version": "2026-12-14",
   "groupSize": 6
 }

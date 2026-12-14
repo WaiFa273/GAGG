@@ -386,6 +386,98 @@ export function addCourse(key, meta = {}) {
   return { ok: true, key, ...all[key] };
 }
 
+/* ---------------- 分组定义（groups.json，可选） ---------------- */
+
+function groupsPath(course) {
+  return path.join(courseDir(course), 'groups.json');
+}
+
+/** 按尺寸生成分组定义（会覆盖已有定义） */
+export function groupGen(course, size) {
+  if (!courses()[course]) return { ok: false, code: 'UNKNOWN_COURSE', detail: course };
+  const qs = readJsonl(path.join(courseDir(course), 'questions.jsonl')).sort((a, b) => a.seq - b.seq);
+  if (!qs.length) return { ok: false, code: 'NO_QUESTIONS', detail: '还没有题目，先录题' };
+
+  const s = Math.max(1, Math.floor(size) || 10);
+  const groups = [];
+  for (let i = 0, no = 1; i < qs.length; i += s, no++) {
+    groups.push({ groupNo: no, questionIds: qs.slice(i, i + s).map((q) => q.id) });
+  }
+  fs.writeFileSync(groupsPath(course), JSON.stringify(groups, null, 2), 'utf8');
+  return { ok: true, course, groups: groups.length, size: s, hint: 'finalize 时会把分组打进 .gagg' };
+}
+
+export function groupList(course) {
+  if (!courses()[course]) return { ok: false, code: 'UNKNOWN_COURSE', detail: course };
+  const gs = readJson(groupsPath(course), null);
+  const total = readJsonl(path.join(courseDir(course), 'questions.jsonl')).length;
+  if (!gs) {
+    return { ok: true, course, groups: [], total, hint: '还没有分组定义，用 group-gen --size 10 生成' };
+  }
+  const inGroups = new Set(gs.flatMap((g) => g.questionIds));
+  return {
+    ok: true,
+    course,
+    total,
+    groups: gs.map((g) => ({ groupNo: g.groupNo, count: g.questionIds.length, title: g.title })),
+    ungrouped: total - inGroups.size,
+  };
+}
+
+/** 把题目从一组移到另一组（目标组不存在则新建） */
+export function groupMove(course, fromNo, toNo, ids) {
+  if (!courses()[course]) return { ok: false, code: 'UNKNOWN_COURSE', detail: course };
+  const gs = readJson(groupsPath(course), null);
+  if (!gs) return { ok: false, code: 'NO_GROUPS', hint: '先跑 group-gen 生成分组' };
+
+  const from = gs.find((g) => g.groupNo === fromNo);
+  if (!from) return { ok: false, code: 'NO_SUCH_GROUP', detail: `第 ${fromNo} 组不存在` };
+
+  let to = gs.find((g) => g.groupNo === toNo);
+  if (!to) {
+    to = { groupNo: toNo, questionIds: [] };
+    gs.push(to);
+  }
+
+  const moved = [];
+  from.questionIds = from.questionIds.filter((id) => {
+    if (ids.includes(id)) {
+      moved.push(id);
+      return false;
+    }
+    return true;
+  });
+  to.questionIds.push(...moved);
+
+  // 移动后按题目 seq 重排，避免被移进来的题落在组尾
+  const seqOf = new Map(
+    readJsonl(path.join(courseDir(course), 'questions.jsonl')).map((q) => [q.id, q.seq ?? 0]),
+  );
+  to.questionIds.sort((a, b) => (seqOf.get(a) ?? 0) - (seqOf.get(b) ?? 0));
+
+  gs.sort((a, b) => a.groupNo - b.groupNo);
+  fs.writeFileSync(groupsPath(course), JSON.stringify(gs, null, 2), 'utf8');
+  return { ok: true, moved: moved.length, from: fromNo, to: toNo };
+}
+
+/** 直接写入分组定义 */
+export function groupSet(course, groups) {
+  if (!courses()[course]) return { ok: false, code: 'UNKNOWN_COURSE', detail: course };
+  if (!Array.isArray(groups) || !groups.length) {
+    return { ok: false, code: 'BAD_GROUPS', detail: '需要一个非空数组' };
+  }
+  const valid = new Set(readJsonl(path.join(courseDir(course), 'questions.jsonl')).map((q) => q.id));
+  const cleaned = [];
+  for (const g of groups) {
+    const ids = (g.questionIds ?? []).filter((id) => valid.has(id));
+    if (!ids.length) continue;
+    cleaned.push({ groupNo: Number(g.groupNo), questionIds: ids, ...(g.title ? { title: g.title } : {}) });
+  }
+  if (!cleaned.length) return { ok: false, code: 'NO_VALID_GROUP', detail: '没有任何有效题目' };
+  fs.writeFileSync(groupsPath(course), JSON.stringify(cleaned, null, 2), 'utf8');
+  return { ok: true, groups: cleaned.length, questions: cleaned.reduce((n, g) => n + g.questionIds.length, 0) };
+}
+
 export function list(course) {
   const meta = courses()[course];
   if (!meta) return { ok: false, code: 'UNKNOWN_COURSE', detail: course };
@@ -539,6 +631,41 @@ if (isCli) {
     });
     print(r);
     process.exit(r.ok ? 0 : 1);
+  } else if (cmd === 'group-gen') {
+    const size = Number(argOf('--size') || 10);
+    if (!course) {
+      print({ ok: false, detail: '用法: group-gen --course <key> --size 10' });
+      process.exit(1);
+    }
+    const r = groupGen(course, size);
+    print(r);
+    process.exit(r.ok ? 0 : 1);
+  } else if (cmd === 'group-list') {
+    print(groupList(course));
+  } else if (cmd === 'group-move') {
+    const from = Number(argOf('--from'));
+    const to = Number(argOf('--to'));
+    const ids = String(argOf('--ids') || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!course || !from || !to || !ids.length) {
+      print({ ok: false, detail: '用法: group-move --course <key> --from 1 --to 2 --ids id1,id2' });
+      process.exit(1);
+    }
+    const r = groupMove(course, from, to, ids);
+    print(r);
+    process.exit(r.ok ? 0 : 1);
+  } else if (cmd === 'group-set') {
+    const fileArg = argOf('--file');
+    const raw = fileArg ? readJson(fileArg, null) : null;
+    if (!course || !raw) {
+      print({ ok: false, detail: '用法: group-set --course <key> --file groups.json' });
+      process.exit(1);
+    }
+    const r = groupSet(course, raw);
+    print(r);
+    process.exit(r.ok ? 0 : 1);
   } else if (cmd === 'scan') {
     const dir = argOf('--dir');
     const batch = Number(argOf('--batch') || 5);
@@ -556,11 +683,15 @@ if (isCli) {
   } else {
     console.log(`用法:
   course-add --key <key> --prefix <pfx> --title <标题> [--group-size 20]
-  add       --course <key> --stdin | --file <json> | --json <...>
-  add-many  --course <key> --stdin | --file <list.json>
-  scan      --course <key> --dir <素材目录> [--batch 5]
-  list      --course <key>
-  undo      --course <key>
-  finalize  --course <key>`);
+  add        --course <key> --stdin | --file <json> | --json <...>
+  add-many   --course <key> --stdin | --file <list.json>
+  scan       --course <key> --dir <素材目录> [--batch 5]
+  group-gen  --course <key> --size 10
+  group-list --course <key>
+  group-move --course <key> --from 1 --to 2 --ids id1,id2
+  group-set  --course <key> --file groups.json
+  list       --course <key>
+  undo       --course <key>
+  finalize   --course <key>`);
   }
 }

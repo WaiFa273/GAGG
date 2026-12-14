@@ -1239,3 +1239,60 @@ a {
   background: var(--primary);
   border: 2px solid #fff;
 }
+
+/* ---------- 详情页细节修复 ---------- */
+.ai-detail > .topbar {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.ai-detail-body {
+  overflow-x: hidden;
+}
+
+.ai-detail-body .q-stem,
+.ai-detail-body .ai-line,
+.ai-detail-body .ai-opt {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 超长行内公式：不撑破容器，自己横向滚 */
+.ai-detail-body .math-inline {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: bottom;
+}
+
+.ai-detail-body .math-block,
+.ai-detail-body .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.ai-preview-img {
+  position: relative;
+  margin-top: 12px;
+}
+
+.ai-preview-img img {
+  display: block;
+  max-width: 100%;
+  border-radius: 10px;
+}
+
+.img-edit-btn {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 12.5px;
+  backdrop-filter: blur(4px);
+}

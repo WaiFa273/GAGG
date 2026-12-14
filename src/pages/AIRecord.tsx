@@ -175,6 +175,25 @@ export default function AIRecord() {
     else if (dy > 40) setFull(false);
   }
 
+  /* ---------- 列表下拉收起（滚到顶后继续下拉） ---------- */
+  const listTouch = useRef<{ y: number } | null>(null);
+  function onListDown(e: React.TouchEvent) {
+    listTouch.current = { y: e.touches[0].clientY };
+  }
+  function onListMove(e: React.TouchEvent) {
+    const t = listTouch.current;
+    if (!t || !full) return;
+    const el = e.currentTarget as HTMLElement;
+    if (el.scrollTop > 0) {
+      listTouch.current = null;
+      return;
+    }
+    if (e.touches[0].clientY - t.y > 70) {
+      setFull(false);
+      listTouch.current = null;
+    }
+  }
+
   /* ---------- 多选 ---------- */
 
   function toggleSel(i: number) {
@@ -418,7 +437,12 @@ export default function AIRecord() {
           </div>
         </div>
 
-        <div className="ai-sheet-list">
+        <div
+          className="ai-sheet-list"
+          onTouchStart={onListDown}
+          onTouchMove={onListMove}
+          onTouchEnd={() => (listTouch.current = null)}
+        >
           {done ? (
             <div className="empty">
               <p>全部处理完毕</p>
@@ -520,6 +544,15 @@ function DetailPanel({
   const [fbBusy, setFbBusy] = useState(false);
   const [fbErr, setFbErr] = useState('');
   const imgRef = useRef<HTMLInputElement>(null);
+  const imgCardRef = useRef<HTMLDivElement>(null);
+  const [scrollToImg, setScrollToImg] = useState(false);
+
+  useEffect(() => {
+    if (scrollToImg && !preview) {
+      imgCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setScrollToImg(false);
+    }
+  }, [scrollToImg, preview]);
 
   // 预览里的图：按 imageBox 裁一份（没有框就用原图）
   useEffect(() => {
@@ -600,11 +633,20 @@ function DetailPanel({
           <div className="card">
             <RichText text={item.stem} packId="" className="q-stem" />
             {cropUrl && (
-              <img
-                src={cropUrl}
-                alt="题图"
-                style={{ display: 'block', maxWidth: '100%', borderRadius: 10, marginTop: 12 }}
-              />
+              <div className="ai-preview-img">
+                <img src={cropUrl} alt="题图" />
+                {item.hasImage && sourceImage && (
+                  <button
+                    className="img-edit-btn"
+                    onClick={() => {
+                      setPreview(false);
+                      setScrollToImg(true);
+                    }}
+                  >
+                    修图
+                  </button>
+                )}
+              </div>
             )}
             {item.options?.length ? (
               <div className="options" style={{ marginTop: 10 }}>
@@ -763,7 +805,7 @@ function DetailPanel({
             </div>
 
             {item.hasImage && sourceImage && (
-              <div className="card">
+              <div className="card" ref={imgCardRef}>
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>图片框（入库时按框裁剪）</div>
                 <ImageBoxEditor
                   src={sourceImage}

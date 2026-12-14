@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   dataUrlToBlob,
   fileToDataUrl,
-  recognizeQuestions,
+  recognizeStream,
   type AICallResult,
   type AIPart,
   type AIQuestion,
@@ -25,6 +25,7 @@ export default function AIRecord() {
   const [err, setErr] = useState('');
   const [usage, setUsage] = useState<AICallResult['usage']>();
   const [cost, setCost] = useState('');
+  const [log, setLog] = useState('');
 
   async function addFiles(list: FileList | null) {
     if (!list?.length) return;
@@ -52,7 +53,22 @@ export default function AIRecord() {
       for (const url of images) parts.push({ type: 'image', dataUrl: url });
       if (text.trim()) parts.push({ type: 'text', text: text.trim() });
 
-      const r = await recognizeQuestions(parts);
+      const r = await recognizeStream(parts, {
+        onAdd: (q) => setItems((prev) => [...prev, { ...q, on: true }]),
+        onFill: (index, field, value) =>
+          setItems((prev) =>
+            prev.map((it, i) => {
+              if (i !== index) return it;
+              const next = { ...it, [field]: value } as Item;
+              if (['answer', 'analysis', 'refAnswer'].includes(field)) {
+                next.aiFilled = [...new Set([...(it.aiFilled ?? []), field])];
+              }
+              return next;
+            }),
+          ),
+        onDelete: (index) => setItems((prev) => prev.filter((_, i) => i !== index)),
+        onText: (t) => setLog((prev) => (prev + t).slice(-300)),
+      });
       setUsage(r.usage);
       if (r.usage) {
         // 谷时粗略估算：输入 1.5 元/百万、缓存 0.05、输出 4.5
@@ -60,10 +76,8 @@ export default function AIRecord() {
           ((r.usage.prompt - r.usage.cached) * 1.5 + r.usage.cached * 0.05 + r.usage.completion * 4.5) / 1e6;
         setCost(cents < 0.01 ? '<0.01' : cents.toFixed(2));
       }
-      if (!r.questions.length) {
+      if (!r.calls) {
         setErr('没有识别到题目。可能图片不是题目，或光线/清晰度不够');
-      } else {
-        setItems(r.questions.map((q) => ({ ...q, on: true })));
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -205,8 +219,10 @@ export default function AIRecord() {
         />
 
         <button className="btn primary block" style={{ marginTop: 10 }} onClick={run} disabled={busy}>
-          {busy ? '识别中…' : '开始识别'}
+          {busy ? `识别中…${items.length ? ` 已 ${items.length} 题` : ''}` : '开始识别'}
         </button>
+
+        {log && <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12, whiteSpace: 'pre-wrap' }}>{log}</p>}
 
         {err && (
           <p style={{ color: 'var(--bad)', marginBottom: 0, marginTop: 8, fontSize: 12.5, lineHeight: 1.6 }}>{err}</p>

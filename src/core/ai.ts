@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { getSetting, setSetting } from './db';
+import { streamChat } from './stream';
 import type { QType } from './types';
 
 /** AI 配置：存在 settings 表里，key 只留在本机 */
@@ -36,41 +37,214 @@ export async function hasAIConfig(): Promise<boolean> {
 
 /* ---------------- 录题的 system prompt ---------------- */
 
-/**
- * 这块要**逐字节稳定**：它放在 messages 最前面，
- * 只要有一个字符变化，服务端的前缀缓存就整段失效。
- */
+/** 工具调用版的 system prompt：必须通过工具产出，不要文字回复 */
 export const RECORD_SYSTEM_PROMPT = `你是题库录入助手。用户会给你题目图片和/或文本，请把它们整理成结构化题目。
-只输出一个 JSON 对象，不要任何解释、不要 markdown 代码块。
 
-输出格式：
-{"questions":[{"type":"single","stem":"...","options":[{"k":"A","v":"..."}],"answer":["A"],"analysis":"...","chapter":"...","aiFilled":["answer","analysis"]}]}
+工作方式：你必须通过调用工具来产出结果，不要输出文字回复。
+- 每识别出一道题，调用一次 add_question
+- 需要补充或修正某道题的字段，用 fill_field（index 从 0 开始）
+- 认为某条不是题目或重复，用 delete_question
 
-字段说明：
-- type: single(单选) | multi(多选) | fill(填空) | judge(判断) | essay(大题)
-- stem: 题干纯文本。公式必须用 LaTeX：行内 $...$，独立成行 $$...$$
-- options: 仅 single/multi 需要，2-6 项，key 用 A-F
-- answer: 字符串数组。single/judge 恰好 1 项；multi 至少 2 项；judge 用 "T"/"F"；
-  essay/fill 的答案写成一个字符串放进数组
-- blanks: 仅 fill，二维数组，每个空一项、每项列出可接受的写法
-- refAnswer: 仅 essay，详细解答过程
-- analysis: 解析思路
-- chapter: 章节名（如 "第2章 随机变量"），能从上下文判断就填
-- hasImage: 题干依赖原图（关系图、几何图、表格、电路图等）时为 true
-- aiFilled: 字符串数组，列出「原文没有、由你计算或补充」的字段名，例如 ["answer","analysis"]
+规则：
+1. 按输入顺序输出，不要重排
+2. 题干、选项、数据必须忠实原文；看不清或原文没有的，不要猜
+3. 题干里去题号（"1."、"例题2"），但教材出处保留
+4. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）
+5. 题干依赖图才能作答时 hasImage 置 true，并给出 imageBox（归一化 [x,y,w,h]，0~1，估算图所在区域）
+6. 原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled
+7. 图片不是题目（封面/目录/笔记）就不要调用任何工具`;
 
-关于补答案：
-- 原文没给答案，你应当自己算出来并填入 answer/refAnswer/analysis
-- 凡是自己补的，字段名必须列进 aiFilled；原文就有的不要列
-- 算不出来（信息不足、题目残缺）就留空，不要硬凑
+/** 录题工具（与 tools/try-tools.mjs 保持一致） */
+export const AI_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'add_question',
+      description: '添加一道识别出的题目到待确认列表。每识别出一题就调用一次。',
+      parameters: {
+        type: 'object',
+        properties: {
+          type: { type: 'string', enum: ['single', 'multi', 'fill', 'judge', 'essay'] },
+          stem: { type: 'string', description: '题干纯文本，公式用 LaTeX：行内 $...$，独立行 $$...$$' },
+          options: {
+            type: 'array',
+            description: '仅 single/multi 需要，2-6 项',
+            items: {
+              type: 'object',
+              properties: { k: { type: 'string' }, v: { type: 'string' } },
+              required: ['k', 'v'],
+            },
+          },
+          answer: { type: 'array', items: { type: 'string' }, description: 'single/judge 恰好 1 项；multi ≥2 项；judge 用 T/F' },
+          blanks: { type: 'array', items: { type: 'array', items: { type: 'string' } }, description: '仅 fill，每个空一项' },
+          refAnswer: { type: 'string', description: '仅 essay，详细解答' },
+          analysis: { type: 'string', description: '解析思路' },
+          chapter: { type: 'string', description: '章节名' },
+          hasImage: { type: 'boolean', description: '题干依赖原图（图/表/关系图）时为 true' },
+          imageBox: {
+            type: 'array',
+            items: { type: 'number' },
+            minItems: 4,
+            maxItems: 4,
+            description: 'hasImage 时的截图区域，归一化 [x,y,w,h]，0~1',
+          },
+          aiFilled: { type: 'array', items: { type: 'string' }, description: '由你补充或计算的字段名' },
+        },
+        required: ['type', 'stem'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'fill_field',
+      description: '修改某道待确认题的一个字段（补答案、改题干、改题型、设图片框都用它）',
+      parameters: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer', description: '题目序号，从 0 开始' },
+          field: {
+            type: 'string',
+            enum: ['type', 'stem', 'options', 'answer', 'blanks', 'refAnswer', 'analysis', 'chapter', 'hasImage', 'imageBox'],
+          },
+          value: {},
+        },
+        required: ['index', 'field', 'value'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_question',
+      description: '删除一条误识别或重复的题目',
+      parameters: { type: 'object', properties: { index: { type: 'integer' } }, required: ['index'] },
+    },
+  },
+];
 
-铁律：
-1. 只输出 JSON，不要 \`\`\` 包裹
-2. 题干、选项、数据必须忠实于原文，禁止改动或编造题目内容
-3. 题干里去掉题号（"1."、"例题 2"），但教材出处（如"（教材第11页习题1.2第6题）"）保留
-4. 图片是题目就按题输出，不是题目（封面、目录、笔记）就返回 {"questions":[]}
-5. 按输入顺序输出，不要重排
-6. 依赖图才能作答的题，hasImage 置 true，并在题干里写"如图"占位，不要描述图的内容`;
+export interface RecordHandlers {
+  onAdd?: (q: AIQuestion) => void;
+  onFill?: (index: number, field: string, value: unknown) => void;
+  onDelete?: (index: number) => void;
+  onText?: (t: string) => void;
+}
+
+export interface StreamResult {
+  usage?: { prompt: number; completion: number; cached: number };
+  ms: number;
+  calls: number;
+}
+
+/**
+ * 流式 + 工具调用：每收到一段 arguments 就尝试解析，完整就立即回调，
+ * 列表因此可以一条条长出来，而不是等整包 JSON。
+ */
+export async function recognizeStream(
+  parts: AIPart[],
+  h: RecordHandlers,
+  streamId?: string,
+): Promise<StreamResult> {
+  const cfg = await getAIConfig();
+  if (!cfg) throw new Error('还没有配置 AI（设置 → AI 录入）');
+
+  const content: unknown[] = [];
+  for (const p of parts) {
+    if (p.type === 'text') content.push({ type: 'text', text: p.text });
+    else content.push({ type: 'image_url', image_url: { url: p.dataUrl } });
+  }
+  content.push({ type: 'text', text: '请处理以上内容。' });
+
+  const t0 = Date.now();
+  const pending = new Map<number, { name: string; args: string; applied: boolean }>();
+  let usage: StreamResult['usage'];
+  let calls = 0;
+
+  function tryApply(idx: number) {
+    const c = pending.get(idx);
+    if (!c || c.applied || !c.name) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(c.args);
+    } catch {
+      return; // arguments 还没收完
+    }
+    c.applied = true;
+    calls += 1;
+    try {
+      if (c.name === 'add_question') {
+        const q = parsed as unknown as AIQuestion;
+        if (typeof q.stem === 'string' && q.stem.trim()) h.onAdd?.(q);
+      } else if (c.name === 'fill_field') {
+        h.onFill?.(Number(parsed.index) || 0, String(parsed.field), parsed.value);
+      } else if (c.name === 'delete_question') {
+        h.onDelete?.(Number(parsed.index) || 0);
+      }
+    } catch {
+      /* 单个调用失败不影响其他 */
+    }
+  }
+
+  await streamChat({
+    id: streamId,
+    url: `${cfg.baseUrl}/v1/chat/completions`,
+    token: cfg.apiKey,
+    body: {
+      model: cfg.model,
+      messages: [
+        { role: 'system', content: RECORD_SYSTEM_PROMPT },
+        { role: 'user', content },
+      ],
+      tools: AI_TOOLS,
+      tool_choice: 'auto',
+      stream: true,
+      temperature: 0.2,
+      max_tokens: 16000,
+    },
+    onPayload: (payload) => {
+      if (payload === '[DONE]') return;
+      let evt: {
+        usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number };
+        choices?: {
+          delta?: {
+            content?: string;
+            tool_calls?: { index?: number; function?: { name?: string; arguments?: string } }[];
+          };
+        }[];
+      };
+      try {
+        evt = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (evt.usage) {
+        usage = {
+          prompt: evt.usage.prompt_tokens ?? 0,
+          completion: evt.usage.completion_tokens ?? 0,
+          cached: evt.usage.prompt_cache_hit_tokens ?? 0,
+        };
+      }
+      const delta = evt.choices?.[0]?.delta;
+      if (!delta) return;
+      if (delta.content) h.onText?.(String(delta.content));
+      for (const tc of delta.tool_calls ?? []) {
+        if (tc.index == null) continue;
+        const idx = Number(tc.index);
+        let c = pending.get(idx);
+        if (!c) {
+          c = { name: '', args: '', applied: false };
+          pending.set(idx, c);
+        }
+        if (tc.function?.name) c.name += tc.function.name;
+        if (tc.function?.arguments) c.args += tc.function.arguments;
+        tryApply(idx);
+      }
+    },
+  });
+
+  for (const idx of [...pending.keys()]) tryApply(idx);
+  return { usage, ms: Date.now() - t0, calls };
+}
 
 /* ---------------- 类型 ---------------- */
 

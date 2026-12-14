@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   dataUrlToBlob,
   fileToDataUrl,
+  refineQuestion,
   recognizeStream,
   type AICallResult,
   type AIPart,
@@ -10,22 +11,57 @@ import {
 } from '../core/ai';
 import { db, getOrCreateDefaultGroup } from '../core/db';
 import { QTYPE_LABEL, type QType } from '../core/types';
+import { RichText } from '../ui/RichText';
 
 type Item = AIQuestion & { on: boolean };
+
+/** 按归一化坐标 [x,y,w,h] 从原图裁剪 */
+async function cropImage(dataUrl: string, box: number[]): Promise<Blob> {
+  const blob = await (await fetch(dataUrl)).blob();
+  const img = await createImageBitmap(blob);
+  const [x, y, w, h] = box;
+  const sx = Math.max(0, Math.min(1, x)) * img.width;
+  const sy = Math.max(0, Math.min(1, y)) * img.height;
+  const sw = Math.max(0.02, Math.min(1 - sx / img.width, w)) * img.width;
+  const sh = Math.max(0.02, Math.min(1 - sy / img.height, h)) * img.height;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(sw));
+  canvas.height = Math.max(1, Math.round(sh));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法裁剪图片');
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  img.close?.();
+
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('裁剪失败'))), 'image/jpeg', 0.9),
+  );
+}
 
 export default function AIRecord() {
   const { packId = '' } = useParams();
   const nav = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [stage, setStage] = useState<'edit' | 'run'>('edit');
   const [images, setImages] = useState<string[]>([]);
   const [text, setText] = useState('');
+
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [log, setLog] = useState<string[]>([]);
   const [usage, setUsage] = useState<AICallResult['usage']>();
   const [cost, setCost] = useState('');
-  const [log, setLog] = useState('');
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+
+  const [full, setFull] = useState(false);
+  const [multi, setMulti] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [detailIdx, setDetailIdx] = useState<number | null>(null);
+  const [committing, setCommitting] = useState(false);
+
+  /* ---------- 素材 ---------- */
 
   async function addFiles(list: FileList | null) {
     if (!list?.length) return;
@@ -40,45 +76,56 @@ export default function AIRecord() {
     }
   }
 
+  /* ---------- 阶段一：发给 AI ---------- */
+
   async function run() {
     if (!images.length && !text.trim()) {
       setErr('先拍照/选图，或粘贴题目文本');
       return;
     }
+    setStage('run');
     setBusy(true);
     setErr('');
     setItems([]);
-    try {
-      const parts: AIPart[] = [];
-      for (const url of images) parts.push({ type: 'image', dataUrl: url });
-      if (text.trim()) parts.push({ type: 'text', text: text.trim() });
+    setLog([]);
+    setFull(false);
+    setDone(false);
 
+    const parts: AIPart[] = [];
+    for (const url of images) parts.push({ type: 'image', dataUrl: url });
+    if (text.trim()) parts.push({ type: 'text', text: text.trim() });
+
+    try {
+      const t0 = Date.now();
+      setLog(['开始识别…']);
       const r = await recognizeStream(parts, {
-        onAdd: (q) => setItems((prev) => [...prev, { ...q, on: true }]),
-        onFill: (index, field, value) =>
-          setItems((prev) =>
-            prev.map((it, i) => {
-              if (i !== index) return it;
-              const next = { ...it, [field]: value } as Item;
-              if (['answer', 'analysis', 'refAnswer'].includes(field)) {
-                next.aiFilled = [...new Set([...(it.aiFilled ?? []), field])];
-              }
-              return next;
-            }),
-          ),
-        onDelete: (index) => setItems((prev) => prev.filter((_, i) => i !== index)),
-        onText: (t) => setLog((prev) => (prev + t).slice(-300)),
+        onAdd: (q) => {
+          setItems((prev) => [...prev, { ...q, on: true }]);
+          setLog((prev) => [
+            ...prev.slice(-30),
+            `+${((Date.now() - t0) / 1000).toFixed(1)}s 添加：${q.stem.slice(0, 24)}…`,
+          ]);
+        },
+        onFill: (index, field, value) => {
+          updateFieldByIndex(index, field, value);
+          setLog((prev) => [...prev.slice(-30), `修改 #${index} 的 ${field}`]);
+        },
+        onDelete: (index) => {
+          setItems((prev) => prev.filter((_, i) => i !== index));
+          setLog((prev) => [...prev.slice(-30), `删除 #${index}`]);
+        },
+        onText: (t) => {
+          if (t.trim()) setLog((prev) => [...prev.slice(-30), t.trim().slice(0, 80)]);
+        },
       });
       setUsage(r.usage);
       if (r.usage) {
-        // 谷时粗略估算：输入 1.5 元/百万、缓存 0.05、输出 4.5
         const cents =
           ((r.usage.prompt - r.usage.cached) * 1.5 + r.usage.cached * 0.05 + r.usage.completion * 4.5) / 1e6;
         setCost(cents < 0.01 ? '<0.01' : cents.toFixed(2));
       }
-      if (!r.calls) {
-        setErr('没有识别到题目。可能图片不是题目，或光线/清晰度不够');
-      }
+      setLog((prev) => [...prev, `完成 · ${((Date.now() - t0) / 1000).toFixed(1)}s · ${r.calls} 次调用`]);
+      if (!r.calls) setErr('没有识别到题目');
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -86,30 +133,69 @@ export default function AIRecord() {
     }
   }
 
+  function updateFieldByIndex(index: number, field: string, value: unknown) {
+    setItems((prev) =>
+      prev.map((it, i) => {
+        if (i !== index) return it;
+        const next = { ...it, [field]: value } as Item;
+        if (['answer', 'analysis', 'refAnswer'].includes(field)) {
+          next.aiFilled = [...new Set([...(it.aiFilled ?? []), field])];
+        }
+        return next;
+      }),
+    );
+  }
+
+  /* ---------- 面板拖拽 ---------- */
+
+  const drag = useRef<{ y: number } | null>(null);
+  function handleDown(e: React.TouchEvent) {
+    drag.current = { y: e.touches[0].clientY };
+  }
+  function handleUp(e: React.TouchEvent) {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    const dy = e.changedTouches[0].clientY - d.y;
+    if (dy < -40) setFull(true);
+    else if (dy > 40) setFull(false);
+  }
+
+  /* ---------- 多选 ---------- */
+
+  function toggleSel(i: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  }
+
+  function exitMulti() {
+    setMulti(false);
+    setSelected(new Set());
+  }
+
+  /* ---------- 入库 ---------- */
+
   async function commit() {
-    const chosen = items.filter((i) => i.on);
-    if (!chosen.length) return;
-    setBusy(true);
+    const indexes = multi ? [...selected].sort((a, b) => a - b) : items.map((_, i) => i);
+    const chosen = indexes.map((i) => items[i]).filter(Boolean);
+    if (!chosen.length || committing) return;
+    setCommitting(true);
+    setErr('');
     try {
       const qs = await db.questions.where('packId').equals(packId).toArray();
       let seq = qs.reduce((m, x) => Math.max(m, x.seq), 0);
       const prefix = (
-        qs[0]?.id.split('-')[0] ||
-        packId.replace(/[^a-z0-9]/g, '').slice(0, 3) ||
-        'q'
+        qs[0]?.id.split('-')[0] || packId.replace(/[^a-z0-9]/g, '').slice(0, 3) || 'q'
       ).toLowerCase();
       const used = new Set(qs.map((x) => x.id));
 
-      // 依赖图的题：把这一批的第一张图挂上去（MVP，够用）
-      let imgRef: string | null = null;
-      if (chosen.some((c) => c.hasImage) && images[0]) {
-        const name = `img/ai-${Date.now()}.jpg`;
-        await db.images.put({ key: `${packId}:${name}`, packId, blob: dataUrlToBlob(images[0]) });
-        imgRef = name;
-      }
-
       const def = await getOrCreateDefaultGroup(packId);
       const newIds: string[] = [];
+      const imgCache = new Map<string, string>();
 
       for (const it of chosen) {
         seq += 1;
@@ -120,7 +206,22 @@ export default function AIRecord() {
         }
         used.add(id);
 
-        const stem = it.hasImage && imgRef ? `${it.stem.trim()}\n\n![](${imgRef})` : it.stem.trim();
+        let stem = it.stem.trim();
+
+        // 带图题：按框裁剪（没有框或没有原图就挂整张）
+        if (it.hasImage && images[0]) {
+          const box = it.imageBox && it.imageBox.length === 4 ? it.imageBox : [0, 0, 1, 1];
+          const key = JSON.stringify(box);
+          let imgName = imgCache.get(key);
+          if (!imgName) {
+            imgName = `img/ai-${Date.now()}-${imgCache.size}.jpg`;
+            const blob = it.imageBox?.length === 4 ? await cropImage(images[0], box) : dataUrlToBlob(images[0]);
+            await db.images.put({ key: `${packId}:${imgName}`, packId, blob });
+            imgCache.set(key, imgName);
+          }
+          stem = `${stem}\n\n![](${imgName})`;
+        }
+
         await db.questions.put({
           id,
           packId,
@@ -148,160 +249,539 @@ export default function AIRecord() {
         await db.packs.put({ ...p, count: total });
       }
 
-      setItems([]);
-      setImages([]);
-      setText('');
-      nav(`/course/${packId}`);
+      setItems((prev) => prev.filter((_, i) => !indexes.includes(i)));
+      setSelected(new Set());
+      if (multi) setMulti(false);
+
+      if (items.length - indexes.length === 0 && !busy) setDone(true);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setCommitting(false);
     }
   }
 
-  const chosenCount = items.filter((i) => i.on).length;
+  /* ================= 渲染 ================= */
 
-  return (
-    <div>
-      <header className="topbar">
-        <button className="icon-btn" onClick={() => nav(-1)}>
-          ‹
-        </button>
-        <h1 style={{ fontSize: 17 }}>AI 录入</h1>
-        <span className="sub">{items.length ? `识别到 ${items.length} 题` : '拍照或粘贴'}</span>
-      </header>
-
-      <div className="card">
-        <div className="row between" style={{ marginBottom: 8 }}>
-          <span style={{ fontWeight: 600 }}>素材</span>
-          <button
-            className="btn ghost"
-            style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
-            onClick={() => fileRef.current?.click()}
-          >
-            ＋ 添加图片
+  if (stage === 'edit') {
+    return (
+      <div>
+        <header className="topbar">
+          <button className="icon-btn" onClick={() => nav(-1)}>
+            ‹
           </button>
-        </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          multiple
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            void addFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
+          <h1 style={{ fontSize: 17 }}>AI 录入</h1>
+          <span className="sub">1 / 3 素材</span>
+        </header>
 
-        {images.length > 0 && (
-          <div className="ai-thumbs">
-            {images.map((url, i) => (
-              <div key={i} className="ai-thumb">
-                <img src={url} alt={`第 ${i + 1} 张`} />
-                <button
-                  onClick={() => setImages((prev) => prev.filter((_, x) => x !== i))}
-                  aria-label="移除"
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <textarea
-          className="blank-input"
-          style={{ minHeight: 90, marginTop: images.length ? 10 : 0, resize: 'vertical', lineHeight: 1.7 }}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="也可以直接粘贴题目文本（文字题比拍照更准、更便宜）"
-        />
-
-        <button className="btn primary block" style={{ marginTop: 10 }} onClick={run} disabled={busy}>
-          {busy ? `识别中…${items.length ? ` 已 ${items.length} 题` : ''}` : '开始识别'}
-        </button>
-
-        {log && <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12, whiteSpace: 'pre-wrap' }}>{log}</p>}
-
-        {err && (
-          <p style={{ color: 'var(--bad)', marginBottom: 0, marginTop: 8, fontSize: 12.5, lineHeight: 1.6 }}>{err}</p>
-        )}
-
-        {usage && (
-          <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12 }}>
-            token {usage.prompt}（缓存 {usage.cached}）／{usage.completion} · 约 ¥{cost}
-          </p>
-        )}
-      </div>
-
-      {items.length > 0 && (
-        <>
-          <div className="row between" style={{ margin: '16px 0 8px' }}>
-            <div style={{ fontWeight: 650 }}>待确认（{chosenCount}/{items.length}）</div>
+        <div className="card">
+          <div className="row between" style={{ marginBottom: 8 }}>
+            <span style={{ fontWeight: 600 }}>图片</span>
             <button
               className="btn ghost"
               style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
-              onClick={() =>
-                setItems((prev) => prev.map((i) => ({ ...i, on: chosenCount !== prev.length })))
-              }
+              onClick={() => fileRef.current?.click()}
             >
-              {chosenCount === items.length ? '全不选' : '全选'}
+              ＋ 添加图片
             </button>
           </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              void addFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          {images.length ? (
+            <div className="ai-thumbs">
+              {images.map((url, i) => (
+                <div key={i} className="ai-thumb">
+                  <img src={url} alt={`第 ${i + 1} 张`} />
+                  <button onClick={() => setImages((prev) => prev.filter((_, x) => x !== i))}>×</button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+              可拍多张，也可以下面直接粘贴文本；两者可以混合
+            </p>
+          )}
 
-          {items.map((it, idx) => (
-            <div key={idx} className={`card ai-item ${it.on ? '' : 'off'}`}>
-              <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
-                <input
-                  type="checkbox"
-                  checked={it.on}
-                  onChange={() => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, on: !x.on } : x)))}
-                  style={{ marginTop: 3, width: 18, height: 18, accentColor: 'var(--primary)' }}
-                />
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+          <textarea
+            className="blank-input"
+            style={{ minHeight: 100, marginTop: 12, resize: 'vertical', lineHeight: 1.7 }}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="粘贴题目文本（文字比拍照更准、更便宜）"
+          />
+
+          {err && (
+            <p style={{ color: 'var(--bad)', marginBottom: 0, marginTop: 8, fontSize: 12.5 }}>{err}</p>
+          )}
+
+          <button className="btn primary block" style={{ marginTop: 14 }} onClick={run}>
+            发给 AI
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- 阶段二 / 三 ---------- */
+
+  const restCount = items.length;
+  const selCount = selected.size;
+  const canCommit = multi ? selCount > 0 : restCount > 0;
+
+  return (
+    <div className="ai-stage">
+      <header className="topbar">
+        <button
+          className="icon-btn"
+          onClick={() => {
+            if (busy) return;
+            setStage('edit');
+          }}
+        >
+          ‹
+        </button>
+        <h1 style={{ fontSize: 16 }}>AI 识别</h1>
+        <span className="sub">{busy ? '处理中…' : '已完成'}</span>
+      </header>
+
+      <div className="ai-log">
+        {log.map((l, i) => (
+          <div key={i} className={l.startsWith('+') ? 'line add' : 'line'}>
+            {l}
+          </div>
+        ))}
+        {busy && (
+          <div className="line pulse">
+            <span className="dot" />
+            <span className="dot" />
+            <span className="dot" />
+          </div>
+        )}
+        {err && <div className="line err">{err}</div>}
+        {usage && (
+          <div className="line muted">
+            token {usage.prompt}（缓存 {usage.cached}）／{usage.completion} · 约 ¥{cost}
+          </div>
+        )}
+      </div>
+
+      <div className={`ai-sheet ${full ? 'full' : ''}`}>
+        <div
+          className="ai-handle"
+          onTouchStart={handleDown}
+          onTouchEnd={handleUp}
+          onClick={() => setFull((v) => !v)}
+        >
+          <span />
+        </div>
+
+        <div className="ai-sheet-head">
+          <div className="row between">
+            <div style={{ fontWeight: 650 }}>
+              {done ? '本次录入完成' : busy ? '待确认（AI 还在跑）' : `待确认（${restCount}）`}
+            </div>
+            {!done && restCount > 0 && multi && (
+              <button
+                className="btn ghost"
+                style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+                onClick={() => {
+                  if (selCount === restCount) setSelected(new Set());
+                  else setSelected(new Set(items.map((_, i) => i)));
+                }}
+              >
+                {selCount === restCount ? '全不选' : '全选'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="ai-sheet-list">
+          {done ? (
+            <div className="empty">
+              <p>全部处理完毕</p>
+              <p className="muted" style={{ fontSize: 13 }}>
+                本次录入结束
+              </p>
+            </div>
+          ) : restCount === 0 ? (
+            <div className="empty">
+              <p className="muted">{busy ? 'AI 还在识别，请稍候…' : '没有识别到题目'}</p>
+            </div>
+          ) : (
+            items.map((it, i) => (
+              <div key={i} className={`ai-row ${multi && selected.has(i) ? 'sel' : ''}`}>
+                {multi && (
+                  <button className="ai-check" onClick={() => toggleSel(i)} aria-label="选择">
+                    {selected.has(i) ? '✓' : ''}
+                  </button>
+                )}
+                <button
+                  className="ai-row-main"
+                  onClick={() => {
+                    if (!full) {
+                      setFull(true);
+                      return;
+                    }
+                    setDetailIdx(i);
+                  }}
+                >
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
                     <span className="chip">{QTYPE_LABEL[it.type] ?? it.type}</span>
                     {it.hasImage && <span className="chip warn">带图</span>}
                     {it.chapter && <span className="muted">{it.chapter}</span>}
                   </div>
-                  <div className="ai-stem">{it.stem}</div>
-
-                  {it.answer?.length ? (
-                    <div className="ai-line">
-                      <span className="muted">答案</span>
-                      <span>{it.answer.join(' / ')}</span>
-                      {it.aiFilled?.includes('answer') && <em className="ai-tag">AI 生成</em>}
-                    </div>
-                  ) : null}
-
-                  {it.analysis ? (
-                    <div className="ai-line">
-                      <span className="muted">解析</span>
-                      <span className="ai-clamp">{it.analysis}</span>
-                      {it.aiFilled?.includes('analysis') && <em className="ai-tag">AI 生成</em>}
-                    </div>
-                  ) : null}
-                </div>
+                  <div className="ai-stem clamp2">{it.stem}</div>
+                </button>
                 <button
                   className="icon-btn"
-                  style={{ width: 30, height: 30, fontSize: 15 }}
-                  onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                  style={{ width: 32, height: 32, fontSize: 15 }}
+                  onClick={() => setItems((prev) => prev.filter((_, x) => x !== i))}
                 >
                   ×
                 </button>
               </div>
-            </div>
-          ))}
+            ))
+          )}
+        </div>
 
-          <button className="btn primary block" style={{ marginTop: 12 }} onClick={commit} disabled={busy || !chosenCount}>
-            {busy ? '写入中…' : `入库 ${chosenCount} 题`}
+        <div className="ai-sheet-bar">
+          <button
+            className={`btn ${multi ? 'active' : 'ghost'}`}
+            onClick={() => (multi ? exitMulti() : setMulti(true))}
+          >
+            {multi ? '多选 ✓' : '多选'}
           </button>
-          <p className="muted" style={{ textAlign: 'center', marginTop: 8, fontSize: 12, marginBottom: 24 }}>
-            入库后进入默认分组，之后可以在题目里点 ✎ 修改
-          </p>
+          <button className="btn primary grow" onClick={commit} disabled={!canCommit || committing}>
+            {committing
+              ? '入库中…'
+              : multi
+                ? `批量入库（${selCount}/${restCount}）`
+                : restCount
+                  ? `批量入库（${restCount}）`
+                  : '批量入库'}
+          </button>
+        </div>
+      </div>
+
+      {detailIdx !== null && items[detailIdx] && (
+        <DetailPanel
+          item={items[detailIdx]}
+          sourceImage={images[0]}
+          onClose={() => setDetailIdx(null)}
+          onChange={(field, value) => updateFieldByIndex(detailIdx, field, value)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ================= 详情 ================= */
+
+function DetailPanel({
+  item,
+  sourceImage,
+  onClose,
+  onChange,
+}: {
+  item: Item;
+  sourceImage?: string;
+  onClose: () => void;
+  onChange: (field: string, value: unknown) => void;
+}) {
+  const [preview, setPreview] = useState(false);
+  const [fbOpen, setFbOpen] = useState(false);
+  const [fbText, setFbText] = useState('');
+  const [fbImage, setFbImage] = useState<string | undefined>();
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbErr, setFbErr] = useState('');
+  const imgRef = useRef<HTMLInputElement>(null);
+
+  async function sendFeedback() {
+    if (fbBusy) return;
+    setFbBusy(true);
+    setFbErr('');
+    try {
+      await refineQuestion(
+        item,
+        fbText.trim(),
+        fbImage,
+        {
+          onFill: (field, value) => onChange(field, value),
+        },
+        `fb-${Date.now()}`,
+      );
+      setFbText('');
+      setFbImage(undefined);
+      setFbOpen(false);
+    } catch (e) {
+      setFbErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFbBusy(false);
+    }
+  }
+
+  return (
+    <div className="ai-detail">
+      <header className="topbar">
+        <button className="icon-btn" onClick={onClose}>
+          ‹
+        </button>
+        <h1 style={{ fontSize: 16 }}>题目详情</h1>
+        <button
+          className="btn ghost"
+          style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }}
+          onClick={() => setPreview((v) => !v)}
+        >
+          {preview ? '编辑' : '预览'}
+        </button>
+      </header>
+
+      <div className="ai-detail-body">
+        {preview ? (
+          <div className="card">
+            <RichText text={item.stem} packId="" className="q-stem" />
+            {item.options?.length ? (
+              <div className="options" style={{ marginTop: 10 }}>
+                {item.options.map((o) => (
+                  <div key={o.k} className="ai-opt">
+                    <b>{o.k}</b>
+                    <RichText text={o.v} packId="" />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {item.answer?.length ? (
+              <div className="ai-line">
+                <span className="muted">答案</span>
+                <RichText text={item.answer.join(' / ')} packId="" />
+              </div>
+            ) : null}
+            {item.analysis ? (
+              <div className="ai-line">
+                <span className="muted">解析</span>
+                <RichText text={item.analysis} packId="" />
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <div className="card">
+              <div className="muted" style={{ marginBottom: 6 }}>
+                题型
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {(['single', 'multi', 'judge', 'fill', 'essay'] as QType[]).map((t) => (
+                  <button
+                    key={t}
+                    className="btn"
+                    style={{
+                      minHeight: 34,
+                      padding: '0 12px',
+                      fontSize: 13,
+                      ...(item.type === t ? { background: 'var(--primary)', color: '#fff' } : {}),
+                    }}
+                    onClick={() => onChange('type', t)}
+                  >
+                    {QTYPE_LABEL[t]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>题干</div>
+              <textarea
+                className="blank-input"
+                style={{ minHeight: 120, resize: 'vertical', lineHeight: 1.7 }}
+                value={item.stem}
+                onChange={(e) => onChange('stem', e.target.value)}
+              />
+            </div>
+
+            {item.options?.length ? (
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>选项</div>
+                {item.options.map((o, i) => (
+                  <div key={o.k} className="row" style={{ gap: 8, marginBottom: 8 }}>
+                    <span className="mono-num" style={{ width: 20, color: 'var(--muted)' }}>
+                      {o.k}
+                    </span>
+                    <input
+                      className="blank-input"
+                      style={{ flex: 1 }}
+                      value={o.v}
+                      onChange={(e) => {
+                        const next = [...item.options!];
+                        next[i] = { ...next[i], v: e.target.value };
+                        onChange('options', next);
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>答案</div>
+              <input
+                className="blank-input"
+                value={(item.answer ?? []).join(' / ')}
+                onChange={(e) =>
+                  onChange('answer', e.target.value.split('/').map((s) => s.trim()).filter(Boolean))
+                }
+                placeholder="多选可用 / 分隔"
+              />
+            </div>
+
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>解析</div>
+              <textarea
+                className="blank-input"
+                style={{ minHeight: 100, resize: 'vertical', lineHeight: 1.7 }}
+                value={item.analysis ?? ''}
+                onChange={(e) => onChange('analysis', e.target.value)}
+              />
+            </div>
+
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>章节</div>
+              <input
+                className="blank-input"
+                value={item.chapter ?? ''}
+                onChange={(e) => onChange('chapter', e.target.value)}
+              />
+            </div>
+
+            {item.hasImage && sourceImage && (
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>图片框（入库时按框裁剪）</div>
+                <ImageBoxEditor
+                  src={sourceImage}
+                  box={item.imageBox ?? [0.1, 0.1, 0.8, 0.6]}
+                  onChange={(b) => onChange('imageBox', b)}
+                />
+              </div>
+            )}
+
+            <div className="card">
+              <button className="btn ghost block" onClick={() => setFbOpen(true)} disabled={fbBusy}>
+                {fbBusy ? 'AI 正在改…' : '对这道题反馈给 AI'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {fbOpen && (
+        <>
+          <div className="sheet-mask" onClick={() => !fbBusy && setFbOpen(false)} />
+          <div className="sheet">
+            <h3>反馈给 AI</h3>
+            <textarea
+              className="blank-input"
+              style={{ minHeight: 80, lineHeight: 1.7 }}
+              value={fbText}
+              onChange={(e) => setFbText(e.target.value)}
+              placeholder="如：答案错了，应该是 B；或：这题题干第二行应为 3x+1"
+              disabled={fbBusy}
+            />
+            <input
+              ref={imgRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) setFbImage(await fileToDataUrl(f));
+              }}
+            />
+            <div className="row" style={{ gap: 8, marginTop: 8 }}>
+              <button className="btn ghost" onClick={() => imgRef.current?.click()} disabled={fbBusy}>
+                {fbImage ? '换一张图' : '＋ 附图片'}
+              </button>
+              <button className="btn primary grow" onClick={sendFeedback} disabled={fbBusy}>
+                {fbBusy ? '修改中…' : '反馈'}
+              </button>
+            </div>
+            {fbErr && <p style={{ color: 'var(--bad)', margin: '8px 0 0', fontSize: 12.5 }}>{fbErr}</p>}
+            {fbImage && (
+              <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+                已附图片
+              </div>
+            )}
+          </div>
         </>
       )}
+    </div>
+  );
+}
+
+/* ================= 图片框编辑 ================= */
+
+function ImageBoxEditor({
+  src,
+  box,
+  onChange,
+}: {
+  src: string;
+  box: number[];
+  onChange: (b: number[]) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ mode: 'move' | 'resize'; x: number; y: number; box: number[] } | null>(null);
+
+  function down(e: React.PointerEvent, mode: 'move' | 'resize') {
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture(e.pointerId);
+    dragRef.current = { mode, x: e.clientX, y: e.clientY, box: [...box] };
+  }
+
+  function move(e: React.PointerEvent) {
+    const d = dragRef.current;
+    if (!d) return;
+    const r = ref.current!.getBoundingClientRect();
+    const dx = (e.clientX - d.x) / r.width;
+    const dy = (e.clientY - d.y) / r.height;
+    let [x, y, w, h] = d.box;
+    if (d.mode === 'move') {
+      x = Math.max(0, Math.min(1 - w, x + dx));
+      y = Math.max(0, Math.min(1 - h, y + dy));
+    } else {
+      w = Math.max(0.05, Math.min(1 - x, w + dx));
+      h = Math.max(0.05, Math.min(1 - y, h + dy));
+    }
+    onChange([+x.toFixed(3), +y.toFixed(3), +w.toFixed(3), +h.toFixed(3)]);
+  }
+
+  function up() {
+    dragRef.current = null;
+  }
+
+  return (
+    <div className="imgbox" ref={ref} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      <img src={src} alt="原图" draggable={false} />
+      <div
+        className="imgbox-frame"
+        style={{
+          left: `${box[0] * 100}%`,
+          top: `${box[1] * 100}%`,
+          width: `${box[2] * 100}%`,
+          height: `${box[3] * 100}%`,
+        }}
+        onPointerDown={(e) => down(e, 'move')}
+      >
+        <span className="imgbox-handle" onPointerDown={(e) => down(e, 'resize')} />
+      </div>
     </div>
   );
 }

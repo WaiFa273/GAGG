@@ -258,6 +258,7 @@ export interface AIQuestion {
   analysis?: string;
   chapter?: string;
   hasImage?: boolean;
+  imageBox?: number[];
   aiFilled?: string[];
 }
 
@@ -378,4 +379,99 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   const arr = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
   return new Blob([arr], { type: mime });
+}
+
+/* ---------------- 单题精修（反馈给 AI，新上下文） ---------------- */
+
+const REFINE_SYSTEM = `你是题库修订助手。用户会对一道题提出修改要求，请调用 fill_field 修改它。
+规则：
+- index 固定为 0（对应当前这道题）
+- 只修改需要改的字段，其余字段不要动
+- 可以改 type/stem/options/answer/blanks/refAnswer/analysis/chapter/imageBox
+- 表格或图题如果给了新图，按新图重新作答
+- 修改完成后不要再输出文字解释`;
+
+export interface RefineHandlers {
+  onFill: (field: string, value: unknown) => void;
+  onText?: (t: string) => void;
+}
+
+/** 对单题发起一次精修：新开上下文，带原题内容 + 用户要求（可附新图） */
+export async function refineQuestion(
+  q: AIQuestion,
+  instruction: string,
+  imageDataUrl: string | undefined,
+  h: RefineHandlers,
+  streamId?: string,
+): Promise<void> {
+  const cfg = await getAIConfig();
+  if (!cfg) throw new Error('还没有配置 AI');
+
+  const content: unknown[] = [];
+  if (imageDataUrl) content.push({ type: 'image_url', image_url: { url: imageDataUrl } });
+  content.push({
+    type: 'text',
+    text: `当前题目：\n${JSON.stringify(q)}\n\n用户要求：${instruction || '请检查并修正这道题的错误'}`,
+  });
+
+  const pending = new Map<number, { name: string; args: string; applied: boolean }>();
+
+  function tryApply(idx: number) {
+    const c = pending.get(idx);
+    if (!c || c.applied || !c.name) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(c.args);
+    } catch {
+      return;
+    }
+    c.applied = true;
+    if (c.name === 'fill_field') {
+      h.onFill(String(parsed.field), parsed.value);
+    }
+  }
+
+  await streamChat({
+    id: streamId,
+    url: `${cfg.baseUrl}/v1/chat/completions`,
+    token: cfg.apiKey,
+    body: {
+      model: cfg.model,
+      messages: [
+        { role: 'system', content: REFINE_SYSTEM },
+        { role: 'user', content },
+      ],
+      tools: AI_TOOLS,
+      tool_choice: 'auto',
+      stream: true,
+      temperature: 0.2,
+      max_tokens: 8000,
+    },
+    onPayload: (payload) => {
+      if (payload === '[DONE]') return;
+      let evt: { choices?: { delta?: { content?: string; tool_calls?: { index?: number; function?: { name?: string; arguments?: string } }[] } }[] };
+      try {
+        evt = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      const delta = evt.choices?.[0]?.delta;
+      if (!delta) return;
+      if (delta.content) h.onText?.(String(delta.content));
+      for (const tc of delta.tool_calls ?? []) {
+        if (tc.index == null) continue;
+        const idx = Number(tc.index);
+        let c = pending.get(idx);
+        if (!c) {
+          c = { name: '', args: '', applied: false };
+          pending.set(idx, c);
+        }
+        if (tc.function?.name) c.name += tc.function.name;
+        if (tc.function?.arguments) c.args += tc.function.arguments;
+        tryApply(idx);
+      }
+    },
+  });
+
+  for (const idx of [...pending.keys()]) tryApply(idx);
 }

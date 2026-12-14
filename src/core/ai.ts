@@ -8,6 +8,8 @@ export interface AIConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** 是否开启思考模式。默认开启：识图与出题质量更好，输出上限已拉到 384K */
+  thinking?: boolean;
 }
 
 const DEFAULT_BASE = 'https://api.deepseek.com';
@@ -20,6 +22,7 @@ export async function getAIConfig(): Promise<AIConfig | null> {
     baseUrl: (c.baseUrl || DEFAULT_BASE).replace(/\/+$/, ''),
     apiKey: c.apiKey,
     model: c.model || DEFAULT_MODEL,
+    thinking: c.thinking ?? true,
   };
 }
 
@@ -28,6 +31,7 @@ export async function saveAIConfig(c: AIConfig): Promise<void> {
     baseUrl: c.baseUrl.trim() || DEFAULT_BASE,
     apiKey: c.apiKey.trim(),
     model: c.model.trim() || DEFAULT_MODEL,
+    thinking: !!c.thinking,
   });
 }
 
@@ -218,7 +222,10 @@ export async function recognizeStream(
       tool_choice: 'auto',
       stream: true,
       temperature: 0.2,
-      max_tokens: 16000,
+      // 不传 max_tokens 默认只有 4096；直接给到模型上限 384K
+      max_tokens: 384000,
+      // 思考默认开启，质量更好；关掉时走直出
+      thinking: { type: cfg.thinking ? 'enabled' : 'disabled' },
     },
     onPayload: (payload) => {
       if (payload === '[DONE]') return;
@@ -342,7 +349,8 @@ export async function recognizeQuestions(parts: AIPart[]): Promise<AICallResult>
         { role: 'user', content },
       ],
       temperature: 0.2,
-      max_tokens: 8000,
+      max_tokens: 384000,
+      thinking: { type: cfg.thinking ? 'enabled' : 'disabled' },
     },
   );
 
@@ -470,7 +478,8 @@ export async function refineQuestion(
       tool_choice: 'auto',
       stream: true,
       temperature: 0.2,
-      max_tokens: 8000,
+      max_tokens: 384000,
+      thinking: { type: cfg.thinking ? 'enabled' : 'disabled' },
     },
     onPayload: (payload) => {
       if (payload === '[DONE]') return;

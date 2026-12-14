@@ -13,6 +13,7 @@ export default function Settings() {
   const [aiBase, setAiBase] = useState('https://api.deepseek.com');
   const [aiKey, setAiKey] = useState('');
   const [aiModel, setAiModel] = useState('deepseek-flash');
+  const [aiThinking, setAiThinking] = useState(true);
   const [saved, setSaved] = useState(false);
   const [msg, setMsg] = useState('');
   const [loadingTest, setLoadingTest] = useState(false);
@@ -28,6 +29,7 @@ export default function Settings() {
       setAiBase(ai.baseUrl);
       setAiKey(ai.apiKey);
       setAiModel(ai.model);
+      setAiThinking(ai.thinking !== false);
     }
   }, []);
 
@@ -217,11 +219,29 @@ export default function Settings() {
           spellCheck={false}
         />
 
+        <label
+          className="row between"
+          style={{ marginTop: 12, padding: '10px 0', borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+        >
+          <span>
+            <span style={{ fontWeight: 600 }}>思考模式（默认开）</span>
+            <span className="muted" style={{ display: 'block', marginTop: 3, fontSize: 12.5, lineHeight: 1.6 }}>
+              开启后 AI 先思考再出题，识图和算式质量更好；关闭则直出，更快但准确率下降
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={aiThinking}
+            onChange={(e) => setAiThinking(e.target.checked)}
+            style={{ width: 20, height: 20, accentColor: 'var(--primary)', flex: '0 0 auto' }}
+          />
+        </label>
+
         <button
           className="btn primary block"
           style={{ marginTop: 12 }}
           onClick={async () => {
-            await saveAIConfig({ baseUrl: aiBase, apiKey: aiKey, model: aiModel });
+            await saveAIConfig({ baseUrl: aiBase, apiKey: aiKey, model: aiModel, thinking: aiThinking });
             setMsg('AI 配置已保存');
             setTimeout(() => setMsg(''), 1800);
           }}

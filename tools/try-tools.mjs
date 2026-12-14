@@ -154,7 +154,8 @@ const res = await fetch(`${BASE}/v1/chat/completions`, {
     tool_choice: 'auto',
     stream: true,
     temperature: 0.2,
-    max_tokens: 16000,
+    max_tokens: 384000,
+    thinking: { type: 'enabled' },
   }),
 });
 

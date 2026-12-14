@@ -145,6 +145,8 @@ export interface RecordHandlers {
   onFill?: (index: number, field: string, value: unknown) => void;
   onDelete?: (index: number) => void;
   onText?: (t: string) => void;
+  /** 模型的思考过程（reasoning_content），逐段到达 */
+  onReason?: (t: string) => void;
 }
 
 export interface StreamResult {
@@ -225,6 +227,7 @@ export async function recognizeStream(
         choices?: {
           delta?: {
             content?: string;
+            reasoning_content?: string;
             tool_calls?: { index?: number; function?: { name?: string; arguments?: string } }[];
           };
         }[];
@@ -244,6 +247,7 @@ export async function recognizeStream(
       const delta = evt.choices?.[0]?.delta;
       if (!delta) return;
       if (delta.content) h.onText?.(String(delta.content));
+      if (delta.reasoning_content) h.onReason?.(String(delta.reasoning_content));
       for (const tc of delta.tool_calls ?? []) {
         if (tc.index == null) continue;
         const idx = Number(tc.index);
@@ -411,6 +415,7 @@ const REFINE_SYSTEM = `你是题库修订助手。用户会对一道题提出修
 export interface RefineHandlers {
   onFill: (field: string, value: unknown) => void;
   onText?: (t: string) => void;
+  onReason?: (t: string) => void;
 }
 
 /** 对单题发起一次精修：新开上下文，带原题内容 + 用户要求（可附新图） */
@@ -469,7 +474,7 @@ export async function refineQuestion(
     },
     onPayload: (payload) => {
       if (payload === '[DONE]') return;
-      let evt: { choices?: { delta?: { content?: string; tool_calls?: { index?: number; function?: { name?: string; arguments?: string } }[] } }[] };
+      let evt: { choices?: { delta?: { content?: string; reasoning_content?: string; tool_calls?: { index?: number; function?: { name?: string; arguments?: string } }[] } }[] };
       try {
         evt = JSON.parse(payload);
       } catch {
@@ -478,6 +483,7 @@ export async function refineQuestion(
       const delta = evt.choices?.[0]?.delta;
       if (!delta) return;
       if (delta.content) h.onText?.(String(delta.content));
+      if (delta.reasoning_content) h.onReason?.(String(delta.reasoning_content));
       for (const tc of delta.tool_calls ?? []) {
         if (tc.index == null) continue;
         const idx = Number(tc.index);

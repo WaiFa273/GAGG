@@ -1296,3 +1296,105 @@ a {
   font-size: 12.5px;
   backdrop-filter: blur(4px);
 }
+
+/* ---------- AI 思考流 / 答案预览 ---------- */
+.ai-reason {
+  margin: 10px 14px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+}
+
+.ai-reason-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+
+.ai-reason-text {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 130px;
+  overflow-y: auto;
+}
+
+.ai-answer {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.ai-answer-label {
+  flex: 0 0 auto;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.ai-answer-body {
+  min-width: 0;
+  font-weight: 550;
+}
+
+/* ---------- AI 思考流 / 答案预览 ---------- */
+.ai-reason {
+  margin: 10px 14px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+}
+
+.ai-reason-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+
+.ai-reason-text {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 130px;
+  overflow-y: auto;
+}
+
+.ai-answer {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.ai-answer-label {
+  flex: 0 0 auto;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.ai-answer-body {
+  min-width: 0;
+  font-weight: 550;
+}

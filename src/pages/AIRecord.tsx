@@ -60,6 +60,7 @@ export default function AIRecord() {
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
+  const [reason, setReason] = useState('');
   const [usage, setUsage] = useState<AICallResult['usage']>();
   const [cost, setCost] = useState('');
   const [err, setErr] = useState('');
@@ -98,6 +99,7 @@ export default function AIRecord() {
     setErr('');
     setItems([]);
     setLog([]);
+    setReason('');
     setFull(false);
     setDone(false);
 
@@ -126,6 +128,9 @@ export default function AIRecord() {
         },
         onText: (t) => {
           if (t.trim()) setLog((prev) => [...prev.slice(-30), t.trim().slice(0, 80)]);
+        },
+        onReason: (t) => {
+          setReason((prev) => (prev + t).slice(-3000));
         },
       });
       setUsage(r.usage);
@@ -307,6 +312,7 @@ export default function AIRecord() {
     setText('');
     setItems([]);
     setLog([]);
+    setReason('');
     setUsage(undefined);
     setCost('');
     setErr('');
@@ -408,6 +414,13 @@ export default function AIRecord() {
         <h1 style={{ fontSize: 16 }}>AI 识别</h1>
         <span className="sub">{busy ? '处理中…' : '已完成'}</span>
       </header>
+
+      {reason && (
+        <div className="ai-reason">
+          <div className="ai-reason-title">思考过程</div>
+          <div className="ai-reason-text">{reason}</div>
+        </div>
+      )}
 
       <div className="ai-log">
         {log.map((l, i) => (
@@ -572,6 +585,7 @@ function DetailPanel({
   const [fbOpen, setFbOpen] = useState(false);
   const [fbText, setFbText] = useState('');
   const [fbImage, setFbImage] = useState<string | undefined>();
+  const [fbReason, setFbReason] = useState('');
   const [fbBusy, setFbBusy] = useState(false);
   const [fbErr, setFbErr] = useState('');
   const imgRef = useRef<HTMLInputElement>(null);
@@ -624,17 +638,27 @@ function DetailPanel({
     setFbBusy(true);
     setFbErr('');
     try {
+      // 附图一律只发裁剪后的那块：新附的图用新框，否则用本题的框
+      let sendImg: string | undefined;
+      const box = item.imageBox && item.imageBox.length === 4 ? item.imageBox : null;
+      if (fbImage) {
+        sendImg = box ? await cropDataUrl(fbImage, box) : fbImage;
+      } else if (item.hasImage && sourceImage) {
+        sendImg = box ? await cropDataUrl(sourceImage, box) : sourceImage;
+      }
       await refineQuestion(
         item,
         fbText.trim(),
-        fbImage,
+        sendImg,
         {
           onFill: (field, value) => onPatch({ [field]: value } as Partial<Item>),
+          onReason: (t) => setFbReason((prev) => (prev + t).slice(-2000)),
         },
         `fb-${Date.now()}`,
       );
       setFbText('');
       setFbImage(undefined);
+      setFbReason('');
       setFbOpen(false);
     } catch (e) {
       setFbErr(e instanceof Error ? e.message : String(e));
@@ -689,12 +713,27 @@ function DetailPanel({
                 ))}
               </div>
             ) : null}
-            {item.answer?.length ? (
-              <div className="ai-line">
-                <span className="muted">答案</span>
-                <RichText text={item.answer.join(' / ')} packId="" />
-              </div>
-            ) : null}
+            <div className="ai-answer">
+              <span className="ai-answer-label">答案</span>
+              <span className="ai-answer-body">
+                {item.answer?.length ? (
+                  <RichText text={item.answer.join(' / ')} packId="" />
+                ) : item.blanks?.length ? (
+                  <span>
+                    {item.blanks.map((b, i) => (
+                      <span key={i}>
+                        {i > 0 ? ' / ' : ''}
+                        <RichText text={b.join(' 或 ')} packId="" />
+                      </span>
+                    ))}
+                  </span>
+                ) : item.refAnswer ? (
+                  <RichText text={item.refAnswer.slice(0, 200) + (item.refAnswer.length > 200 ? '…' : '')} packId="" />
+                ) : (
+                  <span className="muted">（未给出答案）</span>
+                )}
+              </span>
+            </div>
             {item.refAnswer ? (
               <div className="ai-line">
                 <span className="muted">解答</span>
@@ -887,6 +926,12 @@ function DetailPanel({
                 {fbBusy ? '修改中…' : '反馈'}
               </button>
             </div>
+            {fbReason && (
+              <div className="ai-reason" style={{ marginTop: 10 }}>
+                <div className="ai-reason-title">思考过程</div>
+                <div className="ai-reason-text">{fbReason}</div>
+              </div>
+            )}
             {fbErr && <p style={{ color: 'var(--bad)', margin: '8px 0 0', fontSize: 12.5 }}>{fbErr}</p>}
             {fbImage && (
               <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>

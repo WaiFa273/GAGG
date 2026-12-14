@@ -577,17 +577,29 @@ a {
 /* ---------- 退出提示（连按返回键时） ---------- */
 .exit-hint {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: calc(120px + var(--safe-area-inset-bottom, 0px));
-  transform: translateX(-50%);
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 80vw;
   z-index: 60;
   padding: 9px 18px;
   border-radius: 999px;
   background: var(--text);
   color: var(--bg);
   font-size: 13.5px;
-  animation: fade-in 0.18s ease both;
+  animation: hint-fade 0.18s ease both;
   pointer-events: none;
+}
+
+@keyframes hint-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* ---------- 自绘选择器（替代原生 select） ---------- */

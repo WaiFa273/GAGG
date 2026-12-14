@@ -48,13 +48,32 @@ function BackHandler() {
   const { pathname } = useLocation();
   const [hint, setHint] = useState(false);
   const lastPress = useRef(0);
-  const hintTimer = useRef<number | null>(null);
+  const lastResume = useRef(0);
+
+  // 从系统界面（如文件选择器）返回 App 时，偶发会补一次 backButton 事件，短暂忽略
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const sub = CapApp.addListener('resume', () => {
+      lastResume.current = Date.now();
+    });
+    return () => void sub.then((h) => h.remove());
+  }, []);
+
+  // 提示 1.8 秒后自动消失；独立 effect，避免被路由变化的 cleanup 连带清掉
+  useEffect(() => {
+    if (!hint) return;
+    const t = window.setTimeout(() => setHint(false), 1800);
+    return () => window.clearTimeout(t);
+  }, [hint]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
 
     let dispose: (() => void) | null = null;
     CapApp.addListener('backButton', () => {
+      // 刚从系统界面回来：这不是用户按的返回键
+      if (Date.now() - lastResume.current < 1500) return;
+
       const parent = parentOf(pathname);
       if (parent) {
         nav(parent);
@@ -68,15 +87,12 @@ function BackHandler() {
       }
       lastPress.current = now;
       setHint(true);
-      if (hintTimer.current) window.clearTimeout(hintTimer.current);
-      hintTimer.current = window.setTimeout(() => setHint(false), 1800);
     }).then((h) => {
       dispose = () => void h.remove();
     });
 
     return () => {
       dispose?.();
-      if (hintTimer.current) window.clearTimeout(hintTimer.current);
     };
   }, [pathname, nav]);
 

@@ -36,3 +36,6 @@ android/app/src/main/assets/cordova_plugins.js
 # 系统
 .DS_Store
 Thumbs.db
+
+# 发布产物（二进制，不进仓库）
+release/

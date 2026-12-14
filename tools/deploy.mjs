@@ -76,7 +76,8 @@ run(gradle, ['assembleDebug', '--no-daemon'], {
 });
 
 const apkSrc = path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
-const apkOut = path.join(ROOT, 'GAGG-v0.1.0-debug.apk');
+const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '0.0.0';
+const apkOut = path.join(ROOT, `GAGG-v${pkgVersion}-debug.apk`);
 if (!fs.existsSync(apkSrc)) {
   console.error('没找到 APK 产物');
   process.exit(1);

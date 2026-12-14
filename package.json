@@ -1,7 +1,7 @@
 {
   "name": "gagg",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "GAGG - 期末刷题练习应用（Web 套壳）",
   "scripts": {

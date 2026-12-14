@@ -678,7 +678,7 @@ a {
   background: var(--surface-2);
 }
 
-/* 右侧展开区：宽度足够、带分隔线，避免和答题区混淆 */
+/* 右侧展开区：固定宽度、带分隔线，避免和答题区混淆 */
 .group-more {
   flex: 0 0 54px;
   display: grid;
@@ -687,9 +687,18 @@ a {
   border-left: 1px solid var(--border);
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
   transition: background 0.15s, color 0.15s;
+}
+
+.group-more .chev {
+  display: block;
+  font-size: 20px;
+  line-height: 1;
+  transition: transform 0.2s ease;
+}
+
+.group-more.open .chev {
+  transform: rotate(90deg);
 }
 
 .group-more:active,
@@ -702,29 +711,69 @@ a {
   border-color: var(--primary);
 }
 
+/* 从卡片底边「探出来」的操作区 */
+.group-drawer {
+  margin: 0 10px 10px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  animation: drawer-in 0.18s ease both;
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .group-actions {
   display: flex;
   gap: 8px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid var(--border);
-  animation: fade-in 0.15s ease both;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px;
+}
+
+.group-actions::-webkit-scrollbar {
+  display: none;
 }
 
 .group-actions button {
-  flex: 1;
-  min-height: 34px;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 14px;
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
-  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.2;
 }
 
 .group-actions button:active {
   background: var(--primary-soft);
   color: var(--primary);
   border-color: var(--primary);
+}
+
+.group-actions button.danger {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 35%, var(--border));
+}
+
+.group-actions button.danger:active {
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+  border-color: var(--bad);
 }
 
 .group-item .no {

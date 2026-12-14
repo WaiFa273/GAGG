@@ -144,31 +144,50 @@ function sameIds(a: string[], b: string[]): boolean {
   return true;
 }
 
+/** 分组排序：默认分组永久置底，其余按组号升序 */
+export function sortGroups(gs: Group[]): Group[] {
+  return [...gs].sort((a, b) => {
+    const ad = a.title === DEFAULT_GROUP_TITLE ? 1 : 0;
+    const bd = b.title === DEFAULT_GROUP_TITLE ? 1 : 0;
+    if (ad !== bd) return ad - bd;
+    return a.groupNo - b.groupNo;
+  });
+}
+
 /**
  * 取该题库的分组；没有就按 groupSize 现切并落库。
- * 兼容两种情况：v1 升级上来的老库（迁移时已写好）、以及新导入但没带分组定义的包。
+ * 无论哪种情况，都保证「默认分组」存在（空的也建）。
  */
 export async function ensureGroups(packId: string, groupSize: number): Promise<Group[]> {
-  const exist = await db.groups.where('packId').equals(packId).toArray();
-  if (exist.length) return exist.sort((a, b) => a.groupNo - b.groupNo);
+  let exist = await db.groups.where('packId').equals(packId).toArray();
 
-  const qs = await db.questions.where('packId').equals(packId).toArray();
-  qs.sort((a, b) => a.seq - b.seq);
-  const size = groupSize > 0 ? groupSize : DEFAULT_GROUP_SIZE;
+  if (!exist.length) {
+    const qs = await db.questions.where('packId').equals(packId).toArray();
+    qs.sort((a, b) => a.seq - b.seq);
+    const size = groupSize > 0 ? groupSize : DEFAULT_GROUP_SIZE;
 
-  const list: Group[] = [];
-  for (let i = 0, no = 1; i < qs.length; i += size, no++) {
-    list.push({
-      packId,
-      groupNo: no,
-      questionIds: qs.slice(i, i + size).map((q) => q.id),
-      createdAt: Date.now(),
-    });
+    const list: Group[] = [];
+    for (let i = 0, no = 1; i < qs.length; i += size, no++) {
+      list.push({
+        packId,
+        groupNo: no,
+        questionIds: qs.slice(i, i + size).map((q) => q.id),
+        createdAt: Date.now(),
+      });
+    }
+    if (list.length) {
+      await db.groups.bulkAdd(list);
+      exist = await db.groups.where('packId').equals(packId).toArray();
+    }
   }
-  if (!list.length) return [];
-  const ids = (await db.groups.bulkAdd(list, { allKeys: true })) as number[];
-  list.forEach((g, i) => (g.id = ids[i]));
-  return list;
+
+  // 默认分组必须一直存在
+  if (!exist.some((g) => g.title === DEFAULT_GROUP_TITLE)) {
+    await getOrCreateDefaultGroup(packId);
+    exist = await db.groups.where('packId').equals(packId).toArray();
+  }
+
+  return sortGroups(exist);
 }
 
 export const DEFAULT_GROUP_TITLE = '默认分组';
@@ -238,8 +257,7 @@ export async function buildGroups(
   await ensureGroups(packId, groupSize);
   await sweepUngrouped(packId);
   await ensureGroupTitles(packId);
-  const groups = await db.groups.where('packId').equals(packId).toArray();
-  groups.sort((a, b) => a.groupNo - b.groupNo);
+  const groups = sortGroups(await db.groups.where('packId').equals(packId).toArray());
 
   const qs = await db.questions.where('packId').equals(packId).toArray();
   const byId = new Map(qs.map((q) => [q.id, q]));

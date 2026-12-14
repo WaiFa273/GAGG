@@ -7,6 +7,7 @@ import {
   groupLabel,
   groupOfQuestion,
   moveQuestionToGroup,
+  sortGroups,
 } from '../core/db';
 import { DIFF_LABEL, QTYPE_LABEL, type Group, type QType, type Question } from '../core/types';
 
@@ -33,10 +34,10 @@ export default function QuestionEdit() {
     (async () => {
       const one = await db.questions.get(qid);
       setQ(one ?? null);
-      const gs = await db.groups.where('packId').equals(packId).toArray();
+      let gs = await db.groups.where('packId').equals(packId).toArray();
       const qs = await db.questions.bulkGet(gs.flatMap((g) => g.questionIds));
       const byId = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
-      gs.sort((a, b) => a.groupNo - b.groupNo);
+      gs = sortGroups(gs);
       setGroups(gs.map((g) => ({ ...g, label: groupLabel(g, byId) })));
       const cur = await groupOfQuestion(packId, qid);
       setGroupId(cur && cur.title !== DEFAULT_GROUP_TITLE ? cur.id! : 'default');

@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { buildGroups, courseProgress, db, effectiveGroupSize, type GroupInfo } from '../core/db';
+import {
+  DEFAULT_GROUP_TITLE,
+  buildGroups,
+  courseProgress,
+  db,
+  deleteGroup,
+  effectiveGroupSize,
+  getOrCreateDefaultGroup,
+  moveQuestionToGroup,
+  type GroupInfo,
+} from '../core/db';
 import { resetGroupProgress } from '../core/session';
 import type { Pack } from '../core/types';
 
@@ -39,12 +49,29 @@ export default function Course() {
 
   async function handleReset(g: GroupInfo) {
     const ok = window.confirm(
-      `重置第 ${g.no} 组的作答进度？\n\n` +
+      `重置「${g.label}」的作答进度？\n\n` +
         `· 本组的作答记录、正确率会清空，可以重新从头练\n` +
         `· 错题池、收藏不受影响`,
     );
     if (!ok) return;
     await resetGroupProgress(packId, g.questionIds, g.groupId);
+    setTick((v) => v + 1);
+  }
+
+  async function handleRemoveGroup(g: GroupInfo) {
+    if (g.label === DEFAULT_GROUP_TITLE) return;
+    const body = g.questionIds.length
+      ? `其中 ${g.questionIds.length} 道题会移入「${DEFAULT_GROUP_TITLE}」，题目不会丢失。`
+      : '这是一个空分组。';
+    if (!window.confirm(`删除「${g.label}」？\n\n${body}`)) return;
+    if (g.questionIds.length) {
+      const def = await getOrCreateDefaultGroup(packId);
+      for (const qid of [...g.questionIds]) {
+        await moveQuestionToGroup(packId, qid, def.id!);
+      }
+    }
+    await deleteGroup(g.groupId);
+    setOpenNo(null);
     setTick((v) => v + 1);
   }
 
@@ -143,21 +170,28 @@ export default function Course() {
                   </span>
                 </button>
                 <button
-                  className="group-more"
+                  className={`group-more ${open ? 'open' : ''}`}
                   aria-label="更多操作"
                   onClick={() => setOpenNo(open ? null : g.no)}
                 >
-                  {open ? '⌃' : '⌄'}
+                  <span className="chev">›</span>
                 </button>
               </div>
 
               {open && (
-                <div className="group-actions">
-                  <button onClick={() => nav(`/practice/${packId}/${g.no}`)}>顺</button>
-                  <button onClick={() => nav(`/recite/${packId}/${g.no}`)}>背</button>
-                  <button onClick={() => nav(`/pack/${packId}/settings`)}>✎</button>
-                  <button onClick={() => nav(`/practice/${packId}/${g.no}?sheet=1`)}>答题卡</button>
-                  {started && <button onClick={() => handleReset(g)}>↺</button>}
+                <div className="group-drawer">
+                  <div className="group-actions">
+                    <button onClick={() => nav(`/practice/${packId}/${g.no}`)}>顺</button>
+                    <button onClick={() => nav(`/recite/${packId}/${g.no}`)}>背</button>
+                    <button onClick={() => nav(`/pack/${packId}/settings`)}>✎</button>
+                    <button onClick={() => nav(`/practice/${packId}/${g.no}?sheet=1`)}>答题卡</button>
+                    {started && <button onClick={() => handleReset(g)}>↺</button>}
+                    {g.label !== DEFAULT_GROUP_TITLE && (
+                      <button className="danger" onClick={() => handleRemoveGroup(g)}>
+                        删
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

@@ -11,6 +11,7 @@ import {
   moveQuestionToGroup,
   regroup,
   renameGroup,
+  sortGroups,
 } from '../core/db';
 import { removePack } from '../core/pack';
 import type { Group, Pack, Question } from '../core/types';
@@ -35,10 +36,10 @@ export default function PackSettings() {
     setPack(p);
     setTitle(p.title);
     setSize(await effectiveGroupSize(p));
-    const gs = await db.groups.where('packId').equals(packId).toArray();
+    let gs = await db.groups.where('packId').equals(packId).toArray();
     const qs = await db.questions.bulkGet(gs.flatMap((g) => g.questionIds));
     const byId = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
-    gs.sort((a, b) => a.groupNo - b.groupNo);
+    gs = sortGroups(gs);
     setGroups(gs.map((g) => ({ ...g, label: groupLabel(g, byId) })));
   }, [packId]);
 
@@ -132,8 +133,8 @@ export default function PackSettings() {
     try {
       const qs = await db.questions.where('packId').equals(packId).toArray();
       qs.sort((a, b) => a.seq - b.seq);
-      const gs = await db.groups.where('packId').equals(packId).toArray();
-      gs.sort((a, b) => a.groupNo - b.groupNo);
+      let gs = await db.groups.where('packId').equals(packId).toArray();
+      gs = sortGroups(gs);
       const imgs = await db.images.where('packId').equals(packId).toArray();
 
       const files: Record<string, Uint8Array> = {};

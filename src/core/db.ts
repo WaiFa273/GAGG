@@ -171,12 +171,38 @@ export async function ensureGroups(packId: string, groupSize: number): Promise<G
   return list;
 }
 
+/**
+ * 没有自定义名的分组，用组内章节名把 title 落库，
+ * 这样分组名是真实数据（可改、可导出），而不是每次临时算出来。
+ * 章节也推不出来的组保持无 title，继续显示「第 N 组」。
+ */
+export async function ensureGroupTitles(packId: string): Promise<number> {
+  const gs = await db.groups.where('packId').equals(packId).toArray();
+  const need = gs.filter((g) => !g.title?.trim());
+  if (!need.length) return 0;
+
+  const qs = await db.questions.bulkGet(need.flatMap((g) => g.questionIds));
+  const byId = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
+  let written = 0;
+  for (const g of need) {
+    const label = groupLabel(g, byId);
+    if (label !== `第 ${g.groupNo} 组`) {
+      g.title = label;
+      g.updatedAt = Date.now();
+      await db.groups.put(g);
+      written += 1;
+    }
+  }
+  return written;
+}
+
 /** 分组视图：读实体分组 + 关联会话，算出每组的完成度 */
 export async function buildGroups(
   packId: string,
   groupSize: number,
   opts: { onlyUnseen?: boolean; onlyWrong?: boolean } = {},
 ): Promise<GroupInfo[]> {
+  await ensureGroupTitles(packId);
   const groups = await ensureGroups(packId, groupSize);
 
   const qs = await db.questions.where('packId').equals(packId).toArray();

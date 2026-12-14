@@ -18,6 +18,7 @@ export default function QuestionEdit() {
   const [groupId, setGroupId] = useState<number | 'none'>('none');
   const [newGroupName, setNewGroupName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [groupSheet, setGroupSheet] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -94,15 +95,6 @@ export default function QuestionEdit() {
     patch({ stem: `${q.stem.trimEnd()}\n\n![](${name})` });
     setMsg('图片已插入题干末尾');
     setTimeout(() => setMsg(''), 2000);
-  }
-
-  async function handleGroupChange(v: string) {
-    if (v === '__new') {
-      setCreating(true);
-      return;
-    }
-    setCreating(false);
-    setGroupId(v === 'none' ? 'none' : Number(v));
   }
 
   async function save() {
@@ -395,37 +387,91 @@ export default function QuestionEdit() {
 
       <div className="card">
         <div style={{ fontWeight: 600, marginBottom: 8 }}>所在分组</div>
-        <select
-          className="blank-input"
-          value={creating ? '__new' : groupId === 'none' ? 'none' : String(groupId)}
-          onChange={(e) => handleGroupChange(e.target.value)}
-        >
-          <option value="none">不归入任何分组</option>
-          {groups.map((g) => (
-            <option key={g.id} value={String(g.id)}>
-              {g.label}（{g.questionIds.length} 题）
-            </option>
-          ))}
-          <option value="__new">＋ 新建分组…</option>
-        </select>
-        {creating && (
-          <div className="row" style={{ gap: 8, marginTop: 8 }}>
+        <button className="picker" onClick={() => setGroupSheet(true)}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {creating
+              ? '新建分组…'
+              : groupId === 'none'
+                ? '不归入任何分组'
+                : groups.find((g) => g.id === groupId)?.label ?? '未分组'}
+          </span>
+          <span className="muted">›</span>
+        </button>
+        <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5 }}>
+          换组后，本题会从原组移除，按题号插入新组。已有作答记录不受影响。
+        </p>
+      </div>
+
+      {groupSheet && (
+        <>
+          <div className="sheet-mask" onClick={() => setGroupSheet(false)} />
+          <div className="sheet">
+            <h3>选择分组</h3>
+            <div className="picker-list">
+              <button
+                className={groupId === 'none' && !creating ? 'cur' : ''}
+                onClick={() => {
+                  setGroupId('none');
+                  setCreating(false);
+                  setGroupSheet(false);
+                }}
+              >
+                <span>不归入任何分组</span>
+                {groupId === 'none' && !creating && <span className="tick">✓</span>}
+              </button>
+              {groups.map((g) => (
+                <button
+                  key={g.id}
+                  className={groupId === g.id && !creating ? 'cur' : ''}
+                  onClick={() => {
+                    setGroupId(g.id!);
+                    setCreating(false);
+                    setGroupSheet(false);
+                  }}
+                >
+                  <span className="grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {g.label}
+                    <span className="muted" style={{ marginLeft: 6, fontSize: 12.5 }}>
+                      {g.questionIds.length} 题
+                    </span>
+                  </span>
+                  {groupId === g.id && !creating && <span className="tick">✓</span>}
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  setCreating(true);
+                  setGroupSheet(false);
+                }}
+              >
+                <span>＋ 新建分组…</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {creating && (
+        <div className="card">
+          <div style={{ fontWeight: 600, marginBottom: 8 }}>新分组名称</div>
+          <div className="row" style={{ gap: 8 }}>
             <input
               className="blank-input"
               style={{ flex: 1 }}
               value={newGroupName}
+              autoFocus
               onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="新分组名称，如 第一章综合"
+              placeholder="如 第一章综合"
             />
             <button className="btn" onClick={() => setCreating(false)}>
               取消
             </button>
           </div>
-        )}
-        <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5 }}>
-          换组后，本题会从原组移除，按题号插入新组。已有作答记录不受影响。
-        </p>
-      </div>
+          <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5 }}>
+            保存时创建，本题会作为第一道题放进去。
+          </p>
+        </div>
+      )}
 
       {msg && (
         <p className="muted" style={{ textAlign: 'center', marginTop: 12 }}>

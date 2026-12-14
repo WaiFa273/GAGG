@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { strToU8, zipSync } from 'fflate';
-import { db, deleteGroup, effectiveGroupSize, groupLabel, regroup, renameGroup } from '../core/db';
+import { db, deleteGroup, effectiveGroupSize, groupLabel, moveQuestionToGroup, regroup, renameGroup } from '../core/db';
 import { removePack } from '../core/pack';
 import type { Group, Pack, Question } from '../core/types';
 
@@ -74,14 +74,37 @@ export default function PackSettings() {
     await load();
   }
 
-  async function removeGroup(g: Group) {
+  async function removeGroup(g: GroupWithLabel) {
     if (!g.id) return;
-    if (g.questionIds.length > 0) {
-      setMsg(`「${g.title || `第 ${g.groupNo} 组`}」还有 ${g.questionIds.length} 道题，先移走再删`);
-      setTimeout(() => setMsg(''), 2500);
+
+    // 空组直接删
+    if (g.questionIds.length === 0) {
+      if (!window.confirm(`删除空分组「${g.label}」？`)) return;
+      await deleteGroup(g.id);
+      await load();
       return;
     }
-    if (!window.confirm(`删除「${g.title || `第 ${g.groupNo} 组`}」？`)) return;
+
+    // 非空组：题目并入相邻组（优先前一组），不会丢题
+    const others = groups.filter((x) => x.id !== g.id);
+    if (!others.length) {
+      setMsg('至少要保留一个分组');
+      setTimeout(() => setMsg(''), 2400);
+      return;
+    }
+    const target =
+      [...others].filter((x) => x.groupNo < g.groupNo).sort((a, b) => b.groupNo - a.groupNo)[0] ??
+      [...others].sort((a, b) => a.groupNo - b.groupNo)[0];
+
+    const ok = window.confirm(
+      `删除「${g.label}」？\n\n` +
+        `其中 ${g.questionIds.length} 道题会并入「${target.label}」，题目不会丢失。`,
+    );
+    if (!ok) return;
+
+    for (const qid of [...g.questionIds]) {
+      await moveQuestionToGroup(packId, qid, target.id!);
+    }
     await deleteGroup(g.id);
     await load();
   }

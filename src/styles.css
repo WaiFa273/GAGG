@@ -590,6 +590,55 @@ a {
   pointer-events: none;
 }
 
+/* ---------- 自绘选择器（替代原生 select） ---------- */
+.picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  text-align: left;
+}
+
+.picker:active {
+  background: var(--surface-2);
+}
+
+.picker-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 14.5px;
+  text-align: left;
+}
+
+.picker-list button:last-child {
+  border-bottom: 0;
+}
+
+.picker-list button.cur {
+  color: var(--primary);
+  font-weight: 550;
+}
+
+.picker-list .tick {
+  color: var(--primary);
+  font-weight: 600;
+}
+
 /* ---------- 组列表 ---------- */
 .group-grid {
   display: grid;

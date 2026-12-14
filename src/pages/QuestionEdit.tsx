@@ -30,19 +30,45 @@ export default function QuestionEdit() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
+  const isNew = qid === '__new__';
+
   useEffect(() => {
     (async () => {
-      const one = await db.questions.get(qid);
-      setQ(one ?? null);
+      if (isNew) {
+        // 新建：给一份空白单选模板
+        setQ({
+          id: '',
+          packId,
+          type: 'single',
+          course: packId,
+          seq: 0,
+          stem: '',
+          options: [
+            { k: 'A', v: '' },
+            { k: 'B', v: '' },
+            { k: 'C', v: '' },
+            { k: 'D', v: '' },
+          ],
+          answer: [],
+        });
+      } else {
+        const one = await db.questions.get(qid);
+        setQ(one ?? null);
+      }
       let gs = await db.groups.where('packId').equals(packId).toArray();
       const qs = await db.questions.bulkGet(gs.flatMap((g) => g.questionIds));
       const byId = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q]));
       gs = sortGroups(gs);
       setGroups(gs.map((g) => ({ ...g, label: groupLabel(g, byId) })));
-      const cur = await groupOfQuestion(packId, qid);
-      setGroupId(cur && cur.title !== DEFAULT_GROUP_TITLE ? cur.id! : 'default');
+
+      if (isNew) {
+        setGroupId('default');
+      } else {
+        const cur = await groupOfQuestion(packId, qid);
+        setGroupId(cur && cur.title !== DEFAULT_GROUP_TITLE ? cur.id! : 'default');
+      }
     })();
-  }, [packId, qid]);
+  }, [packId, qid, isNew]);
 
   function patch(p: Partial<Question>) {
     setQ((prev) => (prev ? { ...prev, ...p } : prev));
@@ -127,7 +153,31 @@ export default function QuestionEdit() {
     if (!clean.analysis?.trim()) delete clean.analysis;
     if (clean.type === 'essay' && !clean.refAnswer?.trim()) delete clean.refAnswer;
 
+    // 新建：按现有题号顺延分配 id / seq
+    if (isNew) {
+      const qs = await db.questions.where('packId').equals(packId).toArray();
+      let seq = qs.reduce((m, x) => Math.max(m, x.seq), 0) + 1;
+      const prefix = (qs[0]?.id.split('-')[0] || packId.replace(/[^a-z0-9]/g, '').slice(0, 3) || 'q').toLowerCase();
+      let id = `${prefix}-${String(seq).padStart(4, '0')}`;
+      while (qs.some((x) => x.id === id)) {
+        seq += 1;
+        id = `${prefix}-${String(seq).padStart(4, '0')}`;
+      }
+      clean.id = id;
+      clean.seq = seq;
+      clean.packId = packId;
+      clean.course = packId;
+    }
+
     await db.questions.put(clean);
+
+    if (isNew) {
+      const p = await db.packs.get(packId);
+      if (p) {
+        const total = await db.questions.where('packId').equals(packId).count();
+        await db.packs.put({ ...p, count: total });
+      }
+    }
 
     // 分组调整
     let targetId: number | null = null;
@@ -145,9 +195,10 @@ export default function QuestionEdit() {
     } else {
       targetId = groupId;
     }
-    const cur = await groupOfQuestion(packId, qid);
+    const savedId = clean.id;
+    const cur = await groupOfQuestion(packId, savedId);
     if ((cur?.id ?? null) !== targetId) {
-      await moveQuestionToGroup(packId, qid, targetId);
+      await moveQuestionToGroup(packId, savedId, targetId);
     }
 
     setBusy(false);
@@ -175,8 +226,8 @@ export default function QuestionEdit() {
         <button className="icon-btn" onClick={() => nav(-1)}>
           ‹
         </button>
-        <h1 style={{ fontSize: 17 }}>编辑题目</h1>
-        <span className="sub mono-num">{q.id}</span>
+        <h1 style={{ fontSize: 17 }}>{isNew ? '新建题目' : '编辑题目'}</h1>
+        <span className="sub mono-num">{isNew ? '未保存' : q.id}</span>
         <button className="btn primary" style={{ minHeight: 34, padding: '0 14px' }} disabled={busy} onClick={save}>
           {busy ? '保存中' : '保存'}
         </button>

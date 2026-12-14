@@ -14,6 +14,7 @@ import {
   sortGroups,
 } from '../core/db';
 import { removePack } from '../core/pack';
+import { canSaveWithPicker, saveWithPicker } from '../core/saveFile';
 import type { Group, Pack, Question } from '../core/types';
 
 type GroupWithLabel = Group & { label: string };
@@ -177,16 +178,28 @@ export default function PackSettings() {
       }
 
       const zipped = zipSync(files, { level: 6 });
-      const blob = new Blob([new Uint8Array(zipped)], { type: 'application/zip' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${pack.id}.gagg`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      setMsg(`已导出 ${pack.id}.gagg（${qs.length} 题）`);
+
+      if (canSaveWithPicker) {
+        // 原生：调起系统「另存为」，用户自选目录
+        try {
+          await saveWithPicker(`${pack.id}.gagg`, zipped, 'application/zip');
+          setMsg(`已保存 ${pack.id}.gagg（${qs.length} 题）`);
+        } catch {
+          setMsg('已取消保存');
+        }
+      } else {
+        // 浏览器：直接下载
+        const blob = new Blob([new Uint8Array(zipped)], { type: 'application/zip' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${pack.id}.gagg`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        setMsg(`已导出 ${pack.id}.gagg（${qs.length} 题）`);
+      }
     } catch (e) {
       setMsg(`导出失败：${String(e)}`);
     } finally {
@@ -353,6 +366,15 @@ export default function PackSettings() {
           <br />
           导入时间：{new Date(pack.importedAt).toLocaleString('zh-CN')}
         </div>
+      </div>
+
+      <div className="card">
+        <button className="btn primary block" onClick={() => nav(`/edit/${packId}/__new__`)}>
+          ＋ 新建题目
+        </button>
+        <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12.5, lineHeight: 1.7 }}>
+          新建的题会自动分配到所选分组（默认是默认分组）。
+        </p>
       </div>
 
       <div className="card">

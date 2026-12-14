@@ -711,33 +711,15 @@ a {
   border-color: var(--primary);
 }
 
-/* 从卡片底边「探出来」的操作区 */
-.group-drawer {
-  margin: 0 10px 10px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  animation: drawer-in 0.18s ease both;
-}
-
-@keyframes drawer-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
+/* 卡片内展开的操作栏：贴着卡片底边，用细线分隔（回到最早的结构） */
 .group-actions {
   display: flex;
   gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px;
+  animation: fade-in 0.15s ease both;
 }
 
 .group-actions::-webkit-scrollbar {

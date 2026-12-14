@@ -179,19 +179,17 @@ export default function Course() {
               </div>
 
               {open && (
-                <div className="group-drawer">
-                  <div className="group-actions">
-                    <button onClick={() => nav(`/practice/${packId}/${g.no}`)}>顺</button>
-                    <button onClick={() => nav(`/recite/${packId}/${g.no}`)}>背</button>
-                    <button onClick={() => nav(`/pack/${packId}/settings`)}>✎</button>
-                    <button onClick={() => nav(`/practice/${packId}/${g.no}?sheet=1`)}>答题卡</button>
-                    {started && <button onClick={() => handleReset(g)}>↺</button>}
-                    {g.label !== DEFAULT_GROUP_TITLE && (
-                      <button className="danger" onClick={() => handleRemoveGroup(g)}>
-                        删
-                      </button>
-                    )}
-                  </div>
+                <div className="group-actions">
+                  <button onClick={() => nav(`/practice/${packId}/${g.no}`)}>顺</button>
+                  <button onClick={() => nav(`/recite/${packId}/${g.no}`)}>背</button>
+                  <button onClick={() => nav(`/pack/${packId}/settings`)}>✎</button>
+                  <button onClick={() => nav(`/practice/${packId}/${g.no}?sheet=1`)}>答题卡</button>
+                  {started && <button onClick={() => handleReset(g)}>↺</button>}
+                  {g.label !== DEFAULT_GROUP_TITLE && (
+                    <button className="danger" onClick={() => handleRemoveGroup(g)}>
+                      删
+                    </button>
+                  )}
                 </div>
               )}
             </div>

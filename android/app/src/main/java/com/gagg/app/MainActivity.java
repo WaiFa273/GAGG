@@ -35,6 +35,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(SaveFilePlugin.class);
         super.onCreate(savedInstanceState);
 
         // 显式关闭「窗口自己处理 insets」，否则 IME insets 会被系统消费掉

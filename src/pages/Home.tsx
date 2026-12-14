@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { courseProgress, db } from '../core/db';
+import { courseProgress, db, getOrCreateDefaultGroup } from '../core/db';
 import { importPackFromFile, type ImportReport } from '../core/pack';
 import type { Pack } from '../core/types';
 
@@ -13,6 +13,33 @@ export default function Home() {
   const [prog, setProg] = useState<Record<string, Progress>>({});
   const [report, setReport] = useState<ImportReport | null>(null);
   const [busy, setBusy] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newSize, setNewSize] = useState(20);
+
+  async function createPack() {
+    const name = newName.trim();
+    if (!name) return;
+    // 用时间戳生成稳定 id，中文名不必强行转拼音
+    const id = `p-${Date.now().toString(36)}`;
+    const size = Math.max(1, Math.floor(newSize) || 20);
+    const pack: Pack = {
+      id,
+      title: name,
+      course: id,
+      version: '1',
+      groupSize: size,
+      count: 0,
+      importedAt: Date.now(),
+    };
+    await db.packs.put(pack);
+    // 新科目也要有默认分组
+    await getOrCreateDefaultGroup(id);
+    setNewOpen(false);
+    setNewName('');
+    setNewSize(20);
+    nav(`/course/${id}`);
+  }
 
   const load = useCallback(async () => {
     const ps = await db.packs.toArray();
@@ -88,6 +115,13 @@ export default function Home() {
           >
             选择文件导入
           </button>
+          <button
+            className="btn ghost"
+            onClick={() => setNewOpen(true)}
+            style={{ marginTop: 10, width: '100%', maxWidth: 300 }}
+          >
+            新建空科目
+          </button>
         </div>
       )}
 
@@ -118,10 +152,49 @@ export default function Home() {
       })}
 
       {packs.length > 0 && (
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: 16, display: 'grid', gap: 8 }}>
           <button className="btn ghost block" onClick={() => fileRef.current?.click()} disabled={busy}>
             导入 / 更新题库包
           </button>
+          <button className="btn ghost block" onClick={() => setNewOpen(true)}>
+            ＋ 新建科目
+          </button>
+        </div>
+      )}
+
+      {newOpen && (
+        <div className="modal-mask" onClick={() => setNewOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>新建科目</h3>
+            <input
+              className="blank-input"
+              placeholder="科目名称，如 数据结构"
+              value={newName}
+              autoFocus
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <div className="muted" style={{ marginTop: 12, marginBottom: 6 }}>
+              每组题数
+            </div>
+            <input
+              className="blank-input mono-num"
+              type="number"
+              min={1}
+              value={newSize}
+              onChange={(e) => setNewSize(Number(e.target.value))}
+            />
+            <button
+              className="btn primary block"
+              style={{ marginTop: 14 }}
+              onClick={createPack}
+              disabled={!newName.trim()}
+            >
+              创建
+            </button>
+            <button className="btn ghost block" style={{ marginTop: 8 }} onClick={() => setNewOpen(false)}>
+              取消
+            </button>
+          </div>
         </div>
       )}
 

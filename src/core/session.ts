@@ -175,6 +175,50 @@ export async function finishSession(sessionId: number): Promise<Session | undefi
   return s;
 }
 
+/**
+ * 把已经判对的题改判为错（蒙对的、或者自己想标记）。
+ * 不能简单「再记一次错」——那会让 attempts +1、正确率虚高。
+ * 正确做法是回滚这次答对带来的 correct / streak，再补记一次错误。
+ */
+export async function overrideToWrong(
+  sessionId: number,
+  qid: string,
+  packId: string,
+): Promise<QStat | undefined> {
+  const s = await db.stats.get(qid);
+  if (s) {
+    if (s.correct > 0) s.correct -= 1;
+    if (s.streak > 0) s.streak -= 1;
+    s.wrongCount += 1;
+    s.streak = 0;
+    s.mastered = 0;
+    s.lastWrong = Date.now();
+    await db.stats.put(s);
+  } else {
+    // 理论上不会发生（没统计说明没答过），保底建一条，避免标记丢失
+    await db.stats.put({
+      qid,
+      packId,
+      attempts: 1,
+      correct: 0,
+      wrongCount: 1,
+      streak: 0,
+      mastered: 0,
+      starred: 0,
+      lastWrong: Date.now(),
+    });
+  }
+  const sess = await db.sessions.get(sessionId);
+  if (sess) {
+    const a = sess.answers.find((x) => x.qid === qid);
+    if (a) {
+      a.correct = false;
+      await db.sessions.put(sess);
+    }
+  }
+  return s;
+}
+
 export async function resetSession(sessionId: number): Promise<void> {
   const s = await db.sessions.get(sessionId);
   if (!s) return;

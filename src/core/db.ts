@@ -263,6 +263,48 @@ export async function createGroup(packId: string, questionIds: string[], title?:
   return db.groups.add({ packId, groupNo: nextNo, questionIds, title, createdAt: Date.now() });
 }
 
+/** 把一道题移动到指定分组（null = 移出所有分组）；组内按 seq 排序 */
+export async function moveQuestionToGroup(
+  packId: string,
+  qid: string,
+  targetGroupId: number | null,
+): Promise<void> {
+  const gs = await db.groups.where('packId').equals(packId).toArray();
+  for (const g of gs) {
+    if (g.questionIds.includes(qid)) {
+      g.questionIds = g.questionIds.filter((x) => x !== qid);
+      g.updatedAt = Date.now();
+      await db.groups.put(g);
+    }
+  }
+  if (targetGroupId === null) return;
+
+  const t = await db.groups.get(targetGroupId);
+  if (!t || t.questionIds.includes(qid)) return;
+  t.questionIds.push(qid);
+  const qs = await db.questions.bulkGet(t.questionIds);
+  const seqOf = new Map(qs.filter((q): q is Question => !!q).map((q) => [q.id, q.seq]));
+  t.questionIds.sort((a, b) => (seqOf.get(a) ?? 0) - (seqOf.get(b) ?? 0));
+  t.updatedAt = Date.now();
+  await db.groups.put(t);
+}
+
+/** 查询一道题当前所在的分组 */
+export async function groupOfQuestion(packId: string, qid: string): Promise<Group | undefined> {
+  const gs = await db.groups.where('packId').equals(packId).toArray();
+  return gs.find((g) => g.questionIds.includes(qid));
+}
+
+export async function renameGroup(groupId: number, title: string): Promise<void> {
+  const g = await db.groups.get(groupId);
+  if (!g) return;
+  const t = title.trim();
+  if (t) g.title = t;
+  else delete g.title;
+  g.updatedAt = Date.now();
+  await db.groups.put(g);
+}
+
 export async function deleteGroup(groupId: number): Promise<void> {
   await db.groups.delete(groupId);
 }

@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type TouchEvent as RTouchEvent } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { applyAnswer, db, effectiveGroupSize, getSetting } from '../core/db';
 import { grade, type Given, type GradeResult } from '../core/grade';
-import { finishSession, resolveGroupSession, resolveWrongSession, saveAnswer, setCursor } from '../core/session';
+import {
+  finishSession,
+  overrideToWrong,
+  resolveGroupSession,
+  resolveWrongSession,
+  saveAnswer,
+  setCursor,
+} from '../core/session';
 import { DIFF_LABEL, MASTER_STREAK, QTYPE_LABEL, type Pack, type Question, type Session, type SessionAnswer } from '../core/types';
 import { RichText } from '../ui/RichText';
 
@@ -70,6 +77,7 @@ export default function Practice() {
   const autoTimer = useRef<number | null>(null);
   const idxRef = useRef(0);
   idxRef.current = idx;
+  const touchRef = useRef<{ x: number; y: number } | null>(null);
 
   const clearAutoTimer = () => {
     if (autoTimer.current !== null) {
@@ -209,7 +217,7 @@ export default function Practice() {
 
   function submitFill() {
     const vals = v.blanks.map((x) => x.trim());
-    if (vals.every((x) => x === '')) return;
+    // 允许空提交：不会就直接交，判错并显示答案
     void commit(vals, grade(q!, vals));
   }
 
@@ -243,6 +251,52 @@ export default function Practice() {
 
   const autoPending = !!graded && graded.correct && autoNext && q.type !== 'essay' && idx < total - 1;
 
+  /* ---------- 左右滑动切题 ---------- */
+  function onTouchStart(e: RTouchEvent) {
+    const el = e.target as HTMLElement;
+    // 输入框选词、公式横向滚动时不参与切题
+    if (el.closest('input, textarea, .math-block, .katex-display')) {
+      touchRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    touchRef.current = { x: t.clientX, y: t.clientY };
+  }
+
+  function onTouchEnd(e: RTouchEvent) {
+    const start = touchRef.current;
+    touchRef.current = null;
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    // 横向位移要够大，且明显大于纵向，避免误触
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (dx < 0) {
+      if (idx < total - 1) void jumpTo(idx + 1);
+    } else if (idx > 0) {
+      void jumpTo(idx - 1);
+    }
+  }
+
+  /** 蒙对的题手动改判为错：回滚这次答对的统计，再记一次错 */
+  async function markAsWrong() {
+    if (!graded || !graded.correct) return;
+    clearAutoTimer();
+    await overrideToWrong(sid, q.id, packId);
+    patch({ graded: { ...graded, correct: false } });
+    setLoaded((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        session: {
+          ...prev.session,
+          answers: prev.session.answers.map((a) => (a.qid === q.id ? { ...a, correct: false } : a)),
+        },
+      };
+    });
+  }
+
   return (
     <div>
       <header className="topbar">
@@ -259,13 +313,16 @@ export default function Practice() {
         <span className="sub mono-num">
           {idx + 1} / {total}
         </span>
+        <button className="icon-btn" title="编辑本题" onClick={() => nav(`/edit/${packId}/${q.id}`)}>
+          ✎
+        </button>
         <button className="icon-btn" onClick={() => setSheet(true)}>
           ▦
         </button>
       </header>
 
       <div className="practice-split">
-        <main>
+        <main onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="q-card">
             <div className="q-meta">
               <span className="chip">{QTYPE_LABEL[q.type]}</span>
@@ -350,14 +407,14 @@ export default function Practice() {
                   </div>
                 ))}
                 {!graded && (
-                  <button
-                    className="btn primary block"
-                    style={{ marginTop: 12 }}
-                    disabled={v.blanks.every((x) => x.trim() === '')}
-                    onClick={submitFill}
-                  >
+                  <button className="btn primary block" style={{ marginTop: 12 }} onClick={submitFill}>
                     确认作答
                   </button>
+                )}
+                {!graded && v.blanks.every((x) => x.trim() === '') && (
+                  <p className="muted" style={{ marginBottom: 0, marginTop: 8, fontSize: 12 }}>
+                    不会也可以直接交，会判错并显示答案
+                  </p>
                 )}
               </div>
             )}
@@ -415,6 +472,15 @@ export default function Practice() {
                     </span>
                   )}
                   {autoPending && <span className="auto-hint">即将进入下一题…</span>}
+                  {graded.correct && !autoPending && (
+                    <button
+                      className="btn ghost"
+                      style={{ marginLeft: 'auto', minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+                      onClick={markAsWrong}
+                    >
+                      算错
+                    </button>
+                  )}
                 </div>
                 {q.analysis && (
                   <div className="analysis">

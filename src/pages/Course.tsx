@@ -158,26 +158,24 @@ export default function Course() {
           const started = g.done > 0 || g.finished;
           const open = openNo === g.no;
           return (
-            <div key={g.no} className={`group-card ${open ? 'open' : ''}`}>
-              <div className={`group-item ${g.finished ? 'done' : ''}`}>
-                <div className="group-row">
-                  <button className="group-main" onClick={() => nav(`/practice/${packId}/${g.no}`)}>
-                    <span className="no">{g.no}</span>
-                    <span className="grow">
-                      <div className="title">{g.label}</div>
-                      <div className="muted">
-                        第 {g.no} 组 · {g.startSeq === g.endSeq ? `第 ${g.startSeq} 题` : `第 ${g.startSeq}–${g.endSeq} 题`} · {status}
-                      </div>
-                    </span>
-                  </button>
-                  <button
-                    className={`group-more ${open ? 'open' : ''}`}
-                    aria-label="更多操作"
-                    onClick={() => setOpenNo(open ? null : g.no)}
-                  >
-                    <span className="chev">›</span>
-                  </button>
-                </div>
+            <div key={g.no} className={`group-item ${g.finished ? 'done' : ''} ${open ? 'open' : ''}`}>
+              <div className="group-row">
+                <button className="group-main" onClick={() => nav(`/practice/${packId}/${g.no}`)}>
+                  <span className="no">{g.no}</span>
+                  <span className="grow">
+                    <div className="title">{g.label}</div>
+                    <div className="muted">
+                      第 {g.no} 组 · {g.startSeq === g.endSeq ? `第 ${g.startSeq} 题` : `第 ${g.startSeq}–${g.endSeq} 题`} · {status}
+                    </div>
+                  </span>
+                </button>
+                <button
+                  className={`group-more ${open ? 'open' : ''}`}
+                  aria-label="更多操作"
+                  onClick={() => setOpenNo(open ? null : g.no)}
+                >
+                  <span className="chev">›</span>
+                </button>
               </div>
 
               {open && (

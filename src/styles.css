@@ -646,11 +646,6 @@ a {
   gap: 10px;
 }
 
-.group-card {
-  display: flex;
-  flex-direction: column;
-}
-
 .group-item {
   display: flex;
   flex-direction: column;
@@ -712,20 +707,17 @@ a {
   color: var(--primary);
 }
 
-/* 展开时主卡片高度不变、底部两角收直，抽屉从下面探出 */
-.group-card.open .group-item {
-  border-radius: 12px 12px 0 0;
+.group-item.open {
   border-color: var(--primary);
 }
 
-/* 只保留下方两角圆角，顶部贴住卡片底边 */
+/* 从卡片底边「探出来」的操作区 */
 .group-drawer {
-  margin: -1px 14px 0;
+  margin: 0 10px 10px;
   padding: 6px;
-  border-radius: 0 0 14px 14px;
+  border-radius: 14px;
   background: var(--surface-2);
-  border: 1px solid var(--primary);
-  border-top: none;
+  border: 1px solid var(--border);
   animation: drawer-in 0.18s ease both;
 }
 

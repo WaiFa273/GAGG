@@ -192,6 +192,25 @@ export async function ensureGroups(packId: string, groupSize: number): Promise<G
 
 export const DEFAULT_GROUP_TITLE = '默认分组';
 
+/** 彻底删掉题库里的一道题：题目、分组引用、答题统计、题数 */
+export async function deleteQuestionFromPack(packId: string, id: string): Promise<void> {
+  await db.questions.delete(id);
+  const gs = await db.groups.where('packId').equals(packId).toArray();
+  for (const g of gs) {
+    if (g.questionIds.includes(id)) {
+      g.questionIds = g.questionIds.filter((x) => x !== id);
+      g.updatedAt = Date.now();
+      await db.groups.put(g);
+    }
+  }
+  await db.stats.delete(id);
+  const p = await db.packs.get(packId);
+  if (p) {
+    const total = await db.questions.where('packId').equals(packId).count();
+    await db.packs.put({ ...p, count: total });
+  }
+}
+
 /** 取或创建「默认分组」（所有未归类题目的归属地） */
 export async function getOrCreateDefaultGroup(packId: string): Promise<Group> {
   const gs = await db.groups.where('packId').equals(packId).toArray();

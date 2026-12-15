@@ -9,13 +9,14 @@ import {
   type AIPart,
   type AIQuestion,
 } from '../core/ai';
-import { db, getOrCreateDefaultGroup, groupLabel, sortGroups, DEFAULT_GROUP_TITLE } from '../core/db';
+import { db, getOrCreateDefaultGroup, groupLabel, sortGroups, DEFAULT_GROUP_TITLE, deleteQuestionFromPack } from '../core/db';
 import { findDuplicates, type DupResult } from '../core/dedup';
 import { DIFF_LABEL, QTYPE_LABEL, type QType, type Question, type Group } from '../core/types';
 import { RichText } from '../ui/RichText';
 import { PreviewCard } from '../ui/PreviewCard';
 import { QuestionFields } from '../ui/QuestionFields';
 import { ImageBoxEditor } from '../ui/ImageBoxEditor';
+import { DupCompare } from '../ui/DupCompare';
 
 type Item = AIQuestion & { on: boolean; extraImages?: string[]; extraBoxes?: (number[] | undefined)[] };
 
@@ -240,22 +241,8 @@ export default function AIRecord() {
 
   async function deletePackQuestion(id: string) {
     try {
-      await db.questions.delete(id);
-      const gs = await db.groups.where('packId').equals(packId).toArray();
-      for (const g of gs) {
-        if (g.questionIds.includes(id)) {
-          g.questionIds = g.questionIds.filter((x) => x !== id);
-          g.updatedAt = Date.now();
-          await db.groups.put(g);
-        }
-      }
-      await db.stats.delete(id);
+      await deleteQuestionFromPack(packId, id);
       setPackQs((prev) => prev.filter((q) => q.id !== id));
-      const p = await db.packs.get(packId);
-      if (p) {
-        const total = await db.questions.where('packId').equals(packId).count();
-        await db.packs.put({ ...p, count: total });
-      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -766,8 +753,6 @@ function DetailPanel({
   const [previewPics, setPreviewPics] = useState<string[]>([]);
   const dupTotal = dup ? dup.pack.length + dup.batch.length : 0;
   const showCompare = preview && dupTotal > 0;
-  const [dupTab, setDupTab] = useState(0);
-  const dupScroller = useRef<HTMLDivElement>(null);
   const extraRef = useRef<HTMLInputElement>(null);
   const [fbOpen, setFbOpen] = useState(false);
   const [fbText, setFbText] = useState('');
@@ -804,24 +789,6 @@ function DetailPanel({
       alive = false;
     };
   }, [item.hasImage, item.imageBox, item.extraImages, item.extraBoxes, srcUrl]);
-
-  // 重复候选变了（删除后）：回到第一页
-  useEffect(() => {
-    setDupTab(0);
-    dupScroller.current?.scrollTo({ left: 0 });
-  }, [dupTotal]);
-
-  function selectDup(i: number) {
-    setDupTab(i);
-    const el = dupScroller.current;
-    if (el) el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' });
-  }
-  function onDupScroll() {
-    const el = dupScroller.current;
-    if (!el || !el.clientWidth) return;
-    const i = Math.round(el.scrollLeft / el.clientWidth);
-    if (i !== dupTab) setDupTab(i);
-  }
 
   async function sendFeedback() {
     if (fbBusy) return;
@@ -870,56 +837,26 @@ function DetailPanel({
       </header>
 
       {showCompare ? (
-        <div className="dup-compare">
-          <div className="dup-banner">疑似重复 · {dupTotal} 道相似题，左右滑动对比</div>
-          <div className="dup-tabs">
-            <button className={`dup-tab ${dupTab === 0 ? 'active' : ''}`} onClick={() => selectDup(0)}>
-              本题
-            </button>
-            {dup!.pack.map((m, i) => (
-              <button
-                key={m.item.id}
-                className={`dup-tab ${dupTab === i + 1 ? 'active' : ''}`}
-                onClick={() => selectDup(i + 1)}
-              >
-                题库 {m.item.id} · {Math.round(m.score * 100)}%
-              </button>
-            ))}
-            {dup!.batch.map((m, i) => (
-              <button
-                key={`b${m.item.index}`}
-                className={`dup-tab ${dupTab === 1 + dup!.pack.length + i ? 'active' : ''}`}
-                onClick={() => selectDup(1 + dup!.pack.length + i)}
-              >
-                本批 #{m.item.index + 1} · {Math.round(m.score * 100)}%
-              </button>
-            ))}
-          </div>
-          <div className="dup-pages" ref={dupScroller} onScroll={onDupScroll}>
-            <div className="dup-page">
-              <PreviewCard q={item} packId={packId} imgUrls={previewPics} />
-              <button className="btn danger block" onClick={onDeleteSelf}>
-                删除本题
-              </button>
-            </div>
-            {dup!.pack.map((m) => (
-              <div className="dup-page" key={m.item.id}>
-                <PreviewCard q={m.item} packId={packId} />
-                <button className="btn danger block" onClick={() => onDeletePack(m.item.id)}>
-                  删除这道重复题（题库）
-                </button>
-              </div>
-            ))}
-            {dup!.batch.map((m) => (
-              <div className="dup-page" key={`b${m.item.index}`}>
-                <PreviewCard q={items[m.item.index]} packId={packId} />
-                <button className="btn danger block" onClick={() => onDeleteBatch(m.item.index)}>
-                  删除这道重复题（本批）
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
+        <DupCompare
+          self={<PreviewCard q={item} packId={packId} imgUrls={previewPics} />}
+          onDeleteSelf={onDeleteSelf}
+          candidates={[
+            ...dup!.pack.map((m) => ({
+              key: m.item.id,
+              label: `题库 ${m.item.id} · ${Math.round(m.score * 100)}%`,
+              content: <PreviewCard q={m.item} packId={packId} />,
+              onDelete: () => onDeletePack(m.item.id),
+              deleteLabel: '删除这道重复题（题库）',
+            })),
+            ...dup!.batch.map((m) => ({
+              key: `b${m.item.index}`,
+              label: `本批 #${m.item.index + 1} · ${Math.round(m.score * 100)}%`,
+              content: <PreviewCard q={items[m.item.index]} packId={packId} />,
+              onDelete: () => onDeleteBatch(m.item.index),
+              deleteLabel: '删除这道重复题（本批）',
+            })),
+          ]}
+        />
       ) : (
         <div className="ai-detail-body">
         {preview ? (

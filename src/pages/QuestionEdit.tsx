@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   DEFAULT_GROUP_TITLE,
   db,
+  deleteQuestionFromPack,
   getOrCreateDefaultGroup,
   groupLabel,
   groupOfQuestion,
@@ -15,6 +16,7 @@ import { DIFF_LABEL, type Group, type Question } from '../core/types';
 import { QuestionFields } from '../ui/QuestionFields';
 import { PreviewCard } from '../ui/PreviewCard';
 import { ImageBoxEditor } from '../ui/ImageBoxEditor';
+import { DupCompare } from '../ui/DupCompare';
 
 type GroupWithLabel = Group & { label: string };
 
@@ -154,6 +156,19 @@ export default function QuestionEdit() {
     patch({ stem: q.stem.replace(re, '').trimEnd() });
     setCropBox(null);
     setImgTab(0);
+  }
+
+  async function removeDuplicate(id: string) {
+    if (!window.confirm(`删除重复的题目 ${id}？`)) return;
+    try {
+      await deleteQuestionFromPack(packId, id);
+      setOthers((prev) => prev.filter((x) => x.id !== id));
+      setMsg(`已删除重复题 ${id}`);
+      setTimeout(() => setMsg(''), 2000);
+    } catch {
+      setMsg('删除失败');
+      setTimeout(() => setMsg(''), 2000);
+    }
   }
 
   async function sendFeedback() {
@@ -346,23 +361,31 @@ export default function QuestionEdit() {
       </header>
 
       {preview ? (
-        <>
-          {dupMatches.length > 0 && (
-            <div className="dup-banner" style={{ margin: '0 0 10px' }}>
-              疑似重复 · {dupMatches.length} 道相似：
-              {dupMatches.slice(0, 3).map((m) => `${m.item.id} ${Math.round(m.score * 100)}%`).join('、')}
-            </div>
-          )}
-          {(q.chapter || q.difficulty) && (
-            <div className="card">
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {q.chapter ? <span className="chip">{q.chapter}</span> : null}
-                {q.difficulty ? <span className="chip">难度 {DIFF_LABEL[q.difficulty]}</span> : null}
+        dupMatches.length > 0 ? (
+          <DupCompare
+            style={{ flex: 'none', height: 'calc(100dvh - 150px)', minHeight: 320 }}
+            self={<PreviewCard q={q} packId={packId} />}
+            candidates={dupMatches.map((m) => ({
+              key: m.item.id,
+              label: `题库 ${m.item.id} · ${Math.round(m.score * 100)}%`,
+              content: <PreviewCard q={m.item} packId={packId} />,
+              onDelete: () => void removeDuplicate(m.item.id),
+              deleteLabel: '删除这道重复题',
+            }))}
+          />
+        ) : (
+          <>
+            {(q.chapter || q.difficulty) && (
+              <div className="card">
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {q.chapter ? <span className="chip">{q.chapter}</span> : null}
+                  {q.difficulty ? <span className="chip">难度 {DIFF_LABEL[q.difficulty]}</span> : null}
+                </div>
               </div>
-            </div>
-          )}
-          <PreviewCard q={q} packId={packId} />
-        </>
+            )}
+            <PreviewCard q={q} packId={packId} />
+          </>
+        )
       ) : (
       <>
       <QuestionFields

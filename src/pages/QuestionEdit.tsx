@@ -9,8 +9,9 @@ import {
   moveQuestionToGroup,
   sortGroups,
 } from '../core/db';
-import type { Group, Question } from '../core/types';
+import { DIFF_LABEL, type Group, type Question } from '../core/types';
 import { QuestionFields } from '../ui/QuestionFields';
+import { PreviewCard } from '../ui/PreviewCard';
 
 type GroupWithLabel = Group & { label: string };
 
@@ -27,6 +28,7 @@ export default function QuestionEdit() {
   const [groupSheet, setGroupSheet] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [preview, setPreview] = useState(false);
 
   const isNew = qid === '__new__';
 
@@ -174,13 +176,36 @@ export default function QuestionEdit() {
         <button className="icon-btn" onClick={() => nav(-1)}>
           ‹
         </button>
-        <h1 style={{ fontSize: 17 }}>{isNew ? '新建题目' : '编辑题目'}</h1>
+        <h1 style={{ fontSize: 17 }}>{preview ? '题目详情' : isNew ? '新建题目' : '编辑题目'}</h1>
         <span className="sub mono-num">{isNew ? '未保存' : q.id}</span>
-        <button className="btn primary" style={{ minHeight: 34, padding: '0 14px' }} disabled={busy} onClick={save}>
-          {busy ? '保存中' : '保存'}
+        <button
+          className="btn ghost"
+          style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+          onClick={() => setPreview((v) => !v)}
+        >
+          {preview ? '编辑' : '预览'}
         </button>
+        {!preview && (
+          <button className="btn primary" style={{ minHeight: 34, padding: '0 14px' }} disabled={busy} onClick={save}>
+            {busy ? '保存中' : '保存'}
+          </button>
+        )}
       </header>
 
+      {preview ? (
+        <>
+          {(q.chapter || q.difficulty) && (
+            <div className="card">
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {q.chapter ? <span className="chip">{q.chapter}</span> : null}
+                {q.difficulty ? <span className="chip">难度 {DIFF_LABEL[q.difficulty]}</span> : null}
+              </div>
+            </div>
+          )}
+          <PreviewCard q={q} packId={packId} />
+        </>
+      ) : (
+      <>
       <QuestionFields
         q={q}
         onPatch={patch}
@@ -296,6 +321,9 @@ export default function QuestionEdit() {
             保存时创建，本题会作为第一道题放进去。
           </p>
         </div>
+      )}
+
+      </>
       )}
 
       {msg && (

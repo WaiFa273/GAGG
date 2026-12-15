@@ -9,10 +9,8 @@ import {
   moveQuestionToGroup,
   sortGroups,
 } from '../core/db';
-import { DIFF_LABEL, QTYPE_LABEL, type Group, type QType, type Question } from '../core/types';
-
-const TYPES: QType[] = ['single', 'multi', 'judge', 'fill', 'essay'];
-const DIFFS = [1, 2, 3];
+import type { Group, Question } from '../core/types';
+import { QuestionFields } from '../ui/QuestionFields';
 
 type GroupWithLabel = Group & { label: string };
 
@@ -72,53 +70,6 @@ export default function QuestionEdit() {
 
   function patch(p: Partial<Question>) {
     setQ((prev) => (prev ? { ...prev, ...p } : prev));
-  }
-
-  function changeType(t: QType) {
-    if (!q) return;
-    const next: Partial<Question> = { type: t };
-    if (t === 'single' || t === 'multi') {
-      if (!q.options?.length) {
-        next.options = [
-          { k: 'A', v: '' },
-          { k: 'B', v: '' },
-          { k: 'C', v: '' },
-          { k: 'D', v: '' },
-        ];
-      }
-      next.answer = [];
-    } else if (t === 'judge') {
-      next.options = undefined;
-      next.answer = [];
-    } else if (t === 'fill') {
-      next.options = undefined;
-      next.answer = undefined;
-      if (!q.blanks?.length) next.blanks = [['']];
-    } else if (t === 'essay') {
-      next.options = undefined;
-      next.answer = undefined;
-      next.blanks = undefined;
-    }
-    patch(next);
-  }
-
-  function setOption(i: number, v: string) {
-    if (!q?.options) return;
-    const next = [...q.options];
-    next[i] = { ...next[i], v };
-    patch({ options: next });
-  }
-
-  function addOption() {
-    if (!q?.options || q.options.length >= 6) return;
-    const k = String.fromCharCode(65 + q.options.length);
-    patch({ options: [...q.options, { k, v: '' }] });
-  }
-
-  function removeOption(i: number) {
-    if (!q?.options || q.options.length <= 2) return;
-    const next = q.options.filter((_, x) => x !== i).map((o, x) => ({ ...o, k: String.fromCharCode(65 + x) }));
-    patch({ options: next, answer: (q.answer ?? []).filter((a) => next.some((o) => o.k === a)) });
   }
 
   async function addImage(file: File) {
@@ -217,9 +168,6 @@ export default function QuestionEdit() {
     );
   }
 
-  const letters = (q.options ?? []).map((o) => o.k);
-  const answerStr = (q.answer ?? []).join('');
-
   return (
     <div>
       <header className="topbar">
@@ -233,230 +181,32 @@ export default function QuestionEdit() {
         </button>
       </header>
 
-      <div className="card">
-        <div className="muted" style={{ marginBottom: 8 }}>
-          题型
-        </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {TYPES.map((t) => (
+      <QuestionFields
+        q={q}
+        onPatch={patch}
+        stemAction={
+          <>
             <button
-              key={t}
-              className="btn"
-              style={{
-                minHeight: 34,
-                padding: '0 14px',
-                fontSize: 13,
-                ...(q.type === t ? { background: 'var(--primary)', color: '#fff' } : {}),
-              }}
-              onClick={() => changeType(t)}
+              className="btn ghost"
+              style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+              onClick={() => fileRef.current?.click()}
             >
-              {QTYPE_LABEL[t]}
+              插入图片
             </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="row between" style={{ marginBottom: 8 }}>
-          <span style={{ fontWeight: 600 }}>题干</span>
-          <button
-            className="btn ghost"
-            style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
-            onClick={() => fileRef.current?.click()}
-          >
-            插入图片
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void addImage(f);
-              e.target.value = '';
-            }}
-          />
-        </div>
-        <textarea
-          className="blank-input"
-          style={{ minHeight: 130, resize: 'vertical', lineHeight: 1.7 }}
-          value={q.stem}
-          onChange={(e) => patch({ stem: e.target.value })}
-          placeholder="支持 $行内公式$ 与 $$独占一行的公式$$，图片用 ![](img/xxx.png)"
-        />
-      </div>
-
-      {(q.type === 'single' || q.type === 'multi') && (
-        <div className="card">
-          <div className="row between" style={{ marginBottom: 8 }}>
-            <span style={{ fontWeight: 600 }}>选项</span>
-            <span className="muted">
-              正确答案：
-              <b style={{ color: 'var(--primary)' }}>{answerStr || '待设置'}</b>
-            </span>
-          </div>
-          {(q.options ?? []).map((o, i) => (
-            <div key={o.k} className="row" style={{ gap: 8, marginBottom: 8 }}>
-              <span className="mono-num" style={{ width: 20, color: 'var(--muted)' }}>
-                {o.k}
-              </span>
-              <input
-                className="blank-input"
-                style={{ flex: 1 }}
-                value={o.v}
-                onChange={(e) => setOption(i, e.target.value)}
-              />
-              <button
-                className="icon-btn"
-                style={{ width: 34, height: 34, fontSize: 15 }}
-                onClick={() => removeOption(i)}
-                disabled={(q.options ?? []).length <= 2}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-          <button className="btn ghost block" style={{ marginTop: 4 }} onClick={addOption}>
-            + 增加选项
-          </button>
-
-          <div style={{ marginTop: 12 }}>
-            <div className="muted" style={{ marginBottom: 6 }}>
-              答案{q.type === 'multi' ? '（多选，如 ACD）' : '（单选，如 B）'}
-            </div>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              {letters.map((k) => {
-                const picked = (q.answer ?? []).includes(k);
-                return (
-                  <button
-                    key={k}
-                    className="btn"
-                    style={{
-                      minWidth: 44,
-                      ...(picked ? { background: 'var(--primary)', color: '#fff' } : {}),
-                    }}
-                    onClick={() => {
-                      if (q.type === 'single') patch({ answer: [k] });
-                      else {
-                        const cur = q.answer ?? [];
-                        patch({ answer: picked ? cur.filter((x) => x !== k) : [...cur, k].sort() });
-                      }
-                    }}
-                  >
-                    {k}
-                  </button>
-                );
-              })}
-              <button
-                className="btn ghost"
-                style={{}}
-                onClick={() => patch({ answer: [] })}
-              >
-                待设置
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {q.type === 'judge' && (
-        <div className="card">
-          <div style={{ fontWeight: 600, marginBottom: 8 }}>答案</div>
-          <div className="row" style={{ gap: 8 }}>
-            {[
-              ['T', '正确'],
-              ['F', '错误'],
-            ].map(([k, label]) => (
-              <button
-                key={k}
-                className="btn"
-                style={{
-                  flex: 1,
-                  ...((q.answer ?? [])[0] === k ? { background: 'var(--primary)', color: '#fff' } : {}),
-                }}
-                onClick={() => patch({ answer: [k] })}
-              >
-                {label}
-              </button>
-            ))}
-            <button className="btn ghost" style={{ flex: 1 }} onClick={() => patch({ answer: [] })}>
-              待设置
-            </button>
-          </div>
-        </div>
-      )}
-
-      {q.type === 'fill' && (
-        <div className="card">
-          <div style={{ fontWeight: 600, marginBottom: 8 }}>答案（一行一空，同一空多个可接受答案用 / 分隔）</div>
-          <textarea
-            className="blank-input"
-            style={{ minHeight: 90, resize: 'vertical', lineHeight: 1.8 }}
-            value={(q.blanks ?? []).map((b) => b.join(' / ')).join('\n')}
-            onChange={(e) =>
-              patch({
-                blanks: e.target.value
-                  .split('\n')
-                  .map((line) => line.split('/').map((x) => x.trim()).filter(Boolean))
-                  .filter((b) => b.length),
-              })
-            }
-            placeholder={'adapt / adapts\n3 / 0.3'}
-          />
-        </div>
-      )}
-
-      {q.type === 'essay' && (
-        <div className="card">
-          <div style={{ fontWeight: 600, marginBottom: 8 }}>参考答案</div>
-          <textarea
-            className="blank-input"
-            style={{ minHeight: 110, resize: 'vertical', lineHeight: 1.8 }}
-            value={q.refAnswer ?? ''}
-            onChange={(e) => patch({ refAnswer: e.target.value })}
-          />
-        </div>
-      )}
-
-      <div className="card">
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>解析</div>
-        <textarea
-          className="blank-input"
-          style={{ minHeight: 90, resize: 'vertical', lineHeight: 1.8 }}
-          value={q.analysis ?? ''}
-          onChange={(e) => patch({ analysis: e.target.value })}
-          placeholder="可留空"
-        />
-      </div>
-
-      <div className="card">
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>归类</div>
-        <div className="row" style={{ gap: 8, marginBottom: 10 }}>
-          <input
-            className="blank-input"
-            style={{ flex: 1 }}
-            value={q.chapter ?? ''}
-            onChange={(e) => patch({ chapter: e.target.value })}
-            placeholder="章节，如 第一章"
-          />
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          {DIFFS.map((d) => (
-            <button
-              key={d}
-              className="btn"
-              style={{
-                flex: 1,
-                ...(q.difficulty === d ? { background: 'var(--primary)', color: '#fff' } : {}),
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void addImage(f);
+                e.target.value = '';
               }}
-              onClick={() => patch({ difficulty: q.difficulty === d ? undefined : d })}
-            >
-              {DIFF_LABEL[d]}
-            </button>
-          ))}
-        </div>
-      </div>
+            />
+          </>
+        }
+      />
 
       <div className="card">
         <div style={{ fontWeight: 600, marginBottom: 8 }}>所在分组</div>

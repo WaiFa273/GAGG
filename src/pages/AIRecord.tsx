@@ -14,8 +14,9 @@ import { findDuplicates, type DupResult } from '../core/dedup';
 import { DIFF_LABEL, QTYPE_LABEL, type QType, type Question, type Group } from '../core/types';
 import { RichText } from '../ui/RichText';
 import { PreviewCard } from '../ui/PreviewCard';
+import { QuestionFields } from '../ui/QuestionFields';
 
-type Item = AIQuestion & { on: boolean; extraImages?: string[] };
+type Item = AIQuestion & { on: boolean; extraImages?: string[]; extraBoxes?: (number[] | undefined)[] };
 
 /** AI 写的分组名可能是已有分组名的缩写/字数差不多，做一次宽松匹配 */
 function matchGroupLabel(want: string, labels: string[]): string {
@@ -362,12 +363,15 @@ export default function AIRecord() {
           stem = `${stem}\n\n![](${imgName})`;
         }
 
-        // 手动添加的图片：原样入库，多张都挂到题干
+        // 手动添加的图片：原样入库（带裁剪框的先裁剪）
         if (it.extraImages?.length) {
-          for (const url of it.extraImages) {
+          for (let i = 0; i < it.extraImages.length; i++) {
+            const url = it.extraImages[i];
             manSeq += 1;
             const manName = `img/man-${Date.now()}-${manSeq}.jpg`;
-            await db.images.put({ key: `${packId}:${manName}`, packId, blob: dataUrlToBlob(url) });
+            const eb = it.extraBoxes?.[i];
+            const blob = eb && eb.length === 4 ? await cropImage(url, eb) : dataUrlToBlob(url);
+            await db.images.put({ key: `${packId}:${manName}`, packId, blob });
             stem = `${stem}\n\n![](${manName})`;
           }
         }
@@ -747,10 +751,18 @@ function DetailPanel({
   onDeleteBatch: (index: number) => void;
   onDeletePack: (id: string) => void;
 }) {
-  const sourceImage = images[item.imageIndex ?? 0] ?? images[0];
+  const srcIdx = item.imageIndex ?? 0;
+  const srcUrl = images[srcIdx] ?? images[0] ?? '';
+  type PicEntry = { key: string; src: string; box?: number[]; kind: 'src' | 'extra'; index: number };
+  const pics: PicEntry[] = [];
+  if (item.hasImage && srcUrl) pics.push({ key: 'src', src: srcUrl, box: item.imageBox, kind: 'src', index: srcIdx });
+  (item.extraImages ?? []).forEach((u, i) =>
+    pics.push({ key: `x${i}`, src: u, box: item.extraBoxes?.[i], kind: 'extra', index: i }),
+  );
   // 默认预览：进来先看对不对，要改再点「编辑」
   const [preview, setPreview] = useState(true);
-  const [cropUrl, setCropUrl] = useState('');
+  const [picTab, setPicTab] = useState(0);
+  const [previewPics, setPreviewPics] = useState<string[]>([]);
   const dupTotal = dup ? dup.pack.length + dup.batch.length : 0;
   const showCompare = preview && dupTotal > 0;
   const [dupTab, setDupTab] = useState(0);
@@ -773,24 +785,24 @@ function DetailPanel({
     }
   }, [scrollToImg, preview]);
 
-  // 预览里的图：按 imageBox 裁一份（没有框就用原图）
+  // 预览图：每张图片按各自裁剪框生成（无框用整张）
   useEffect(() => {
     let alive = true;
-    if (item.hasImage && sourceImage && item.imageBox?.length === 4) {
-      void cropDataUrl(sourceImage, item.imageBox)
-        .then((u) => {
-          if (alive) setCropUrl(u);
-        })
-        .catch(() => {});
-    } else if (item.hasImage && sourceImage) {
-      setCropUrl(sourceImage);
-    } else {
-      setCropUrl('');
-    }
+    (async () => {
+      const out: string[] = [];
+      for (const p of pics) {
+        try {
+          out.push(p.box && p.box.length === 4 ? await cropDataUrl(p.src, p.box) : p.src);
+        } catch {
+          out.push(p.src);
+        }
+      }
+      if (alive) setPreviewPics(out);
+    })();
     return () => {
       alive = false;
     };
-  }, [item.hasImage, item.imageBox, sourceImage]);
+  }, [item.hasImage, item.imageBox, item.extraImages, item.extraBoxes, srcUrl]);
 
   // 重复候选变了（删除后）：回到第一页
   useEffect(() => {
@@ -810,34 +822,15 @@ function DetailPanel({
     if (i !== dupTab) setDupTab(i);
   }
 
-  function changeType(t: QType) {
-    const p: Partial<Item> = { type: t };
-    if ((t === 'single' || t === 'multi') && !item.options?.length) {
-      p.options = [
-        { k: 'A', v: '' },
-        { k: 'B', v: '' },
-        { k: 'C', v: '' },
-        { k: 'D', v: '' },
-      ];
-    }
-    if (t === 'fill' && !item.blanks?.length) p.blanks = [['']];
-    if (t === 'essay' && item.refAnswer === undefined) p.refAnswer = '';
-    onPatch(p);
-  }
-
   async function sendFeedback() {
     if (fbBusy) return;
     setFbBusy(true);
     setFbErr('');
     try {
-      // 附图一律只发裁剪后的那块：新附的图用新框，否则用本题的框
+      // 附图：新附的图直接用；没附就用本题第一张图（预览里已按裁剪框裁好）
       let sendImg: string | undefined;
-      const box = item.imageBox && item.imageBox.length === 4 ? item.imageBox : null;
-      if (fbImage) {
-        sendImg = box ? await cropDataUrl(fbImage, box) : fbImage;
-      } else if (item.hasImage && sourceImage) {
-        sendImg = box ? await cropDataUrl(sourceImage, box) : sourceImage;
-      }
+      if (fbImage) sendImg = fbImage;
+      else if (previewPics.length) sendImg = previewPics[0];
       await refineQuestion(
         item,
         fbText.trim(),
@@ -903,7 +896,7 @@ function DetailPanel({
           </div>
           <div className="dup-pages" ref={dupScroller} onScroll={onDupScroll}>
             <div className="dup-page">
-              <PreviewCard q={item} packId={packId} imgUrls={[cropUrl, ...(item.extraImages ?? [])]} />
+              <PreviewCard q={item} packId={packId} imgUrls={previewPics} />
               <button className="btn danger block" onClick={onDeleteSelf}>
                 删除本题
               </button>
@@ -937,10 +930,10 @@ function DetailPanel({
               </div>
             )}
             <RichText text={item.stem} packId="" className="q-stem" />
-            {cropUrl && (
-              <div className="ai-preview-img">
-                <img src={cropUrl} alt="题图" />
-                {item.hasImage && sourceImage && (
+            {previewPics.map((u, i) => (
+              <div className="ai-preview-img" key={`pv-${i}`}>
+                <img src={u} alt="题图" />
+                {i === 0 && (
                   <button
                     className="img-edit-btn"
                     onClick={() => {
@@ -951,11 +944,6 @@ function DetailPanel({
                     修图
                   </button>
                 )}
-              </div>
-            )}
-            {(item.extraImages ?? []).map((url, i) => (
-              <div className="ai-preview-img" key={`x-${i}`}>
-                <img src={url} alt={`图片 ${i + 1}`} />
               </div>
             ))}
             {item.options?.length ? (
@@ -1004,139 +992,7 @@ function DetailPanel({
           </div>
         ) : (
           <>
-            <div className="card">
-              <div className="muted" style={{ marginBottom: 6 }}>
-                题型
-              </div>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                {(['single', 'multi', 'judge', 'fill', 'essay'] as QType[]).map((t) => (
-                  <button
-                    key={t}
-                    className="btn"
-                    style={{
-                      minHeight: 34,
-                      padding: '0 12px',
-                      fontSize: 13,
-                      ...(item.type === t ? { background: 'var(--primary)', color: '#fff' } : {}),
-                    }}
-                    onClick={() => changeType(t)}
-                  >
-                    {QTYPE_LABEL[t]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="card">
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>题干</div>
-              <textarea
-                className="blank-input"
-                style={{ minHeight: 120, resize: 'vertical', lineHeight: 1.7 }}
-                value={item.stem}
-                onChange={(e) => onPatch({ stem: e.target.value })}
-              />
-            </div>
-
-            {(item.type === 'single' || item.type === 'multi') && (
-              <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>选项</div>
-                {(item.options ?? []).map((o, i) => (
-                  <div key={o.k} className="row" style={{ gap: 8, marginBottom: 8 }}>
-                    <span className="mono-num" style={{ width: 20, color: 'var(--muted)' }}>
-                      {o.k}
-                    </span>
-                    <input
-                      className="blank-input"
-                      style={{ flex: 1 }}
-                      value={o.v}
-                      onChange={(e) => {
-                        const next = [...(item.options ?? [])];
-                        next[i] = { ...next[i], v: e.target.value };
-                        onPatch({ options: next });
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {(item.type === 'single' || item.type === 'multi' || item.type === 'judge') && (
-              <div className="card">
-                <div className="row between" style={{ marginBottom: 8 }}>
-                  <div style={{ fontWeight: 600 }}>答案</div>
-                  <button
-                    className="btn ghost"
-                    style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
-                    onClick={() => onPatch({ answer: [] })}
-                  >
-                    待设置
-                  </button>
-                </div>
-                <input
-                  className="blank-input"
-                  value={(item.answer ?? []).join(' / ')}
-                  onChange={(e) =>
-                    onPatch({
-                      answer: e.target.value
-                        .split('/')
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                  placeholder={item.type === 'judge' ? 'T 或 F' : '多选可用 / 分隔'}
-                />
-              </div>
-            )}
-
-            {item.type === 'fill' && (
-              <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>答案（一行一空，同一空多写法用 / 分隔）</div>
-                <textarea
-                  className="blank-input"
-                  style={{ minHeight: 80, resize: 'vertical', lineHeight: 1.8 }}
-                  value={(item.blanks ?? []).map((b) => b.join(' / ')).join('\n')}
-                  onChange={(e) =>
-                    onPatch({
-                      blanks: e.target.value
-                        .split('\n')
-                        .map((line) => line.split('/').map((x) => x.trim()).filter(Boolean))
-                        .filter((b) => b.length),
-                    })
-                  }
-                />
-              </div>
-            )}
-
-            {item.type === 'essay' && (
-              <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>解答</div>
-                <textarea
-                  className="blank-input"
-                  style={{ minHeight: 110, resize: 'vertical', lineHeight: 1.7 }}
-                  value={item.refAnswer ?? ''}
-                  onChange={(e) => onPatch({ refAnswer: e.target.value })}
-                />
-              </div>
-            )}
-
-            <div className="card">
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>解析</div>
-              <textarea
-                className="blank-input"
-                style={{ minHeight: 100, resize: 'vertical', lineHeight: 1.7 }}
-                value={item.analysis ?? ''}
-                onChange={(e) => onPatch({ analysis: e.target.value })}
-              />
-            </div>
-
-            <div className="card">
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>章节</div>
-              <input
-                className="blank-input"
-                value={item.chapter ?? ''}
-                onChange={(e) => onPatch({ chapter: e.target.value })}
-              />
-            </div>
+            <QuestionFields q={item} onPatch={onPatch} />
 
             <div className="card">
               <div className="row between" style={{ marginBottom: 8 }}>
@@ -1172,64 +1028,17 @@ function DetailPanel({
               </p>
             </div>
 
-            <div className="card">
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>难度</div>
-              <div className="row" style={{ gap: 8 }}>
-                {[1, 2, 3].map((d) => (
-                  <button
-                    key={d}
-                    className="btn"
-                    style={{
-                      flex: 1,
-                      ...(item.difficulty === d ? { background: 'var(--primary)', color: '#fff' } : {}),
-                    }}
-                    onClick={() => onPatch({ difficulty: item.difficulty === d ? undefined : d })}
-                  >
-                    {DIFF_LABEL[d]}
-                  </button>
-                ))}
+            <div className="card" ref={imgCardRef}>
+              <div className="row between" style={{ marginBottom: 8 }}>
+                <div style={{ fontWeight: 600 }}>图片（{pics.length}）</div>
+                <button
+                  className="btn ghost"
+                  style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+                  onClick={() => extraRef.current?.click()}
+                >
+                  ＋ 上传图片
+                </button>
               </div>
-            </div>
-
-            {images.length > 1 && (
-              <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>选择图片（本题来自第几张）</div>
-                <div className="ai-thumbs">
-                  {images.map((url, i) => (
-                    <button
-                      key={i}
-                      className={`ai-pick ${(item.imageIndex ?? 0) === i ? 'active' : ''}`}
-                      onClick={() => onPatch({ imageIndex: i, hasImage: true })}
-                    >
-                      <img src={url} alt={`第 ${i + 1} 张`} />
-                    </button>
-                  ))}
-                </div>
-                <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
-                  点一下就把这道题挂到那张图上，下方图片框也按那张图计算
-                </p>
-              </div>
-            )}
-
-            <div className="card">
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>自加图片（可多张）</div>
-              {(item.extraImages?.length ?? 0) > 0 && (
-                <div className="ai-thumbs" style={{ marginBottom: 8 }}>
-                  {item.extraImages!.map((url, i) => (
-                    <div key={i} className="ai-thumb">
-                      <img src={url} alt={`图片 ${i + 1}`} />
-                      <button
-                        onClick={() =>
-                          onPatch({ extraImages: item.extraImages!.filter((_, x) => x !== i) })
-                        }
-                        aria-label="移除"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
               <input
                 ref={extraRef}
                 type="file"
@@ -1252,24 +1061,104 @@ function DetailPanel({
                   }
                 }}
               />
-              <button className="btn ghost block" onClick={() => extraRef.current?.click()}>
-                ＋ 上传图片
-              </button>
-              <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
-                模型没识别出带图时，可以自己补；可多次上传
-              </p>
-            </div>
 
-            {item.hasImage && sourceImage && (
-              <div className="card" ref={imgCardRef}>
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>图片框（入库时按框裁剪）</div>
-                <ImageBoxEditor
-                  src={sourceImage}
-                  box={item.imageBox ?? [0.1, 0.1, 0.8, 0.6]}
-                  onChange={(b) => onPatch({ imageBox: b })}
-                />
-              </div>
-            )}
+              {pics.length > 0 && (
+                <div className="dup-tabs" style={{ padding: '0 0 8px' }}>
+                  {pics.map((p, i) => (
+                    <button
+                      key={p.key}
+                      className={`dup-tab ${Math.min(picTab, pics.length - 1) === i ? 'active' : ''}`}
+                      onClick={() => setPicTab(i)}
+                    >
+                      图片 {i + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {pics.length === 0 ? (
+                <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                  这道题还没有图片：可以上传，或从下方素材图里点选
+                </p>
+              ) : (
+                (() => {
+                  const p = pics[Math.min(picTab, pics.length - 1)];
+                  const hasBox = !!p.box && p.box.length === 4;
+                  const setBox = (box: number[] | undefined) => {
+                    if (p.kind === 'src') {
+                      onPatch({ hasImage: true, imageBox: box });
+                    } else {
+                      const eb = [...(item.extraBoxes ?? [])];
+                      while (eb.length < (item.extraImages?.length ?? 0)) eb.push(undefined);
+                      eb[p.index] = box;
+                      onPatch({ extraBoxes: eb });
+                    }
+                  };
+                  return (
+                    <>
+                      {hasBox ? (
+                        <ImageBoxEditor src={p.src} box={p.box!} onChange={(b) => setBox(b)} />
+                      ) : (
+                        <div className="imgbox">
+                          <img src={p.src} alt="" draggable={false} />
+                        </div>
+                      )}
+                      <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                        <button
+                          className={`btn ${hasBox ? 'active' : 'ghost'}`}
+                          style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+                          onClick={() => setBox(hasBox ? undefined : [0.1, 0.1, 0.8, 0.6])}
+                        >
+                          {hasBox ? '裁剪：开' : '裁剪：关'}
+                        </button>
+                        <button
+                          className="btn ghost"
+                          style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+                          onClick={() => {
+                            if (p.kind === 'src') {
+                              onPatch({ hasImage: false, imageBox: undefined });
+                            } else {
+                              onPatch({
+                                extraImages: (item.extraImages ?? []).filter((_, i) => i !== p.index),
+                                extraBoxes: (item.extraBoxes ?? []).filter((_, i) => i !== p.index),
+                              });
+                            }
+                            setPicTab(0);
+                          }}
+                        >
+                          移出本题
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()
+              )}
+
+              {images.length > 0 && (
+                <>
+                  <div className="muted" style={{ margin: '12px 0 6px', fontSize: 12.5 }}>
+                    素材图（点一下加到本题）
+                  </div>
+                  <div className="ai-thumbs">
+                    {images.map((url, i) => {
+                      const used = pics.some((p) => p.src === url);
+                      return (
+                        <button
+                          key={i}
+                          className={`ai-pick ${used ? 'active' : ''}`}
+                          onClick={() => {
+                            if (used) return;
+                            onPatch({ extraImages: [...(item.extraImages ?? []), url] });
+                          }}
+                        >
+                          <img src={url} alt={`第 ${i + 1} 张`} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
 
             <div className="card">
               <button className="btn ghost block" onClick={() => setFbOpen(true)} disabled={fbBusy}>

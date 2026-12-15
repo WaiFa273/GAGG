@@ -74,6 +74,7 @@ const TOOLS = [
             maxItems: 4,
             description: 'hasImage 时的截图区域，归一化 [x,y,w,h]，0~1',
           },
+          imageIndex: { type: 'integer', description: '多张图片时，这道题来自第几张图（从 0 开始，按输入顺序）；只有一张可省略' },
           aiFilled: { type: 'array', items: { type: 'string' }, description: '由你补充或计算的字段名' },
         },
         required: ['type', 'stem'],
@@ -122,7 +123,8 @@ const SYSTEM = `你是题库录入助手。用户会给你题目图片和/或文
 4. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）
 5. 题干依赖图才能作答时 hasImage 置 true，并给出 imageBox（归一化 [x,y,w,h]，0~1，估算图所在区域）
 6. 原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled
-7. 图片不是题目（封面/目录/笔记）就不要调用任何工具`;
+7. 图片不是题目（封面/目录/笔记）就不要调用任何工具
+8. 有多张图片时，每道 add_question 必须带 imageIndex，标明这道题来自第几张图（从 0 开始，按输入顺序）；图片依赖图时 imageBox 也相对这张图`;
 
 /* ---------------- 流式请求 ---------------- */
 

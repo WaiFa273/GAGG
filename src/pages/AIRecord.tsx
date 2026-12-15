@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   dataUrlToBlob,
@@ -10,6 +10,7 @@ import {
   type AIQuestion,
 } from '../core/ai';
 import { db, getOrCreateDefaultGroup } from '../core/db';
+import { findDuplicates } from '../core/dedup';
 import { QTYPE_LABEL, type QType } from '../core/types';
 import { RichText } from '../ui/RichText';
 
@@ -48,6 +49,22 @@ async function cropDataUrl(dataUrl: string, box: number[]): Promise<string> {
   });
 }
 
+/** 顺时针旋转 90°（dataURL → dataURL） */
+async function rotateDataUrl(dataUrl: string): Promise<string> {
+  const blob = await (await fetch(dataUrl)).blob();
+  const img = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = img.height;
+  canvas.height = img.width;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法旋转图片');
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  img.close?.();
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
 export default function AIRecord() {
   const { packId = '' } = useParams();
   const nav = useNavigate();
@@ -71,6 +88,28 @@ export default function AIRecord() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const [committing, setCommitting] = useState(false);
+  const [packQs, setPackQs] = useState<{ id: string; stem: string }[]>([]);
+
+  // 题库已有题（去重对比用），只在进入页面时读一次
+  useEffect(() => {
+    let alive = true;
+    void db.questions
+      .where('packId')
+      .equals(packId)
+      .toArray()
+      .then((qs) => {
+        if (alive) setPackQs(qs.map((q) => ({ id: q.id, stem: q.stem })));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [packId]);
+
+  // 疑似重复检测（纯算法）
+  const dups = useMemo(
+    () => findDuplicates(items.map((it) => it.stem), packQs),
+    [items, packQs],
+  );
 
   /* ---------- 素材 ---------- */
 
@@ -246,14 +285,16 @@ export default function AIRecord() {
 
         let stem = it.stem.trim();
 
-        // 带图题：按框裁剪（没有框或没有原图就挂整张）
-        if (it.hasImage && images[0]) {
+        // 带图题：按框从所属那张图裁剪（imageIndex 缺省为第 0 张）
+        const srcIdx = Number.isInteger(it.imageIndex) && (it.imageIndex as number) >= 0 ? (it.imageIndex as number) : 0;
+        const srcUrl = images[srcIdx] ?? images[0];
+        if (it.hasImage && srcUrl) {
           const box = it.imageBox && it.imageBox.length === 4 ? it.imageBox : [0, 0, 1, 1];
-          const key = JSON.stringify(box);
+          const key = `${srcIdx}|${JSON.stringify(box)}`;
           let imgName = imgCache.get(key);
           if (!imgName) {
             imgName = `img/ai-${Date.now()}-${imgCache.size}.jpg`;
-            const blob = it.imageBox?.length === 4 ? await cropImage(images[0], box) : dataUrlToBlob(images[0]);
+            const blob = it.imageBox?.length === 4 ? await cropImage(srcUrl, box) : dataUrlToBlob(srcUrl);
             await db.images.put({ key: `${packId}:${imgName}`, packId, blob });
             imgCache.set(key, imgName);
           }
@@ -363,6 +404,14 @@ export default function AIRecord() {
               {images.map((url, i) => (
                 <div key={i} className="ai-thumb">
                   <img src={url} alt={`第 ${i + 1} 张`} />
+                  <button className="rot" onClick={async () => {
+                    try {
+                      const next = await rotateDataUrl(url);
+                      setImages((prev) => prev.map((u, x) => (x === i ? next : u)));
+                    } catch {
+                      setErr('旋转失败');
+                    }
+                  }} aria-label="顺时针旋转 90 度">↻</button>
                   <button onClick={() => setImages((prev) => prev.filter((_, x) => x !== i))}>×</button>
                 </div>
               ))}
@@ -511,6 +560,9 @@ export default function AIRecord() {
                   <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
                     <span className="chip">{QTYPE_LABEL[it.type] ?? it.type}</span>
                     {it.hasImage && <span className="chip warn">带图</span>}
+                    {dups[i] && (dups[i].pack.length > 0 || dups[i].batch.length > 0) && (
+                      <span className="chip danger">疑似重复</span>
+                    )}
                     {it.chapter && <span className="muted">{it.chapter}</span>}
                   </div>
                   <div className="ai-stem clamp2">{it.stem}</div>
@@ -557,7 +609,8 @@ export default function AIRecord() {
       {detailIdx !== null && items[detailIdx] && (
         <DetailPanel
           item={items[detailIdx]}
-          sourceImage={images[0]}
+          images={images}
+          dup={dups[detailIdx]}
           onClose={() => setDetailIdx(null)}
           onPatch={(p) => updateFieldsByIndex(detailIdx, p)}
         />
@@ -570,15 +623,18 @@ export default function AIRecord() {
 
 function DetailPanel({
   item,
-  sourceImage,
+  images,
+  dup,
   onClose,
   onPatch,
 }: {
   item: Item;
-  sourceImage?: string;
+  images: string[];
+  dup?: ReturnType<typeof findDuplicates>[number];
   onClose: () => void;
   onPatch: (p: Partial<Item>) => void;
 }) {
+  const sourceImage = images[item.imageIndex ?? 0] ?? images[0];
   // 默认预览：进来先看对不对，要改再点「编辑」
   const [preview, setPreview] = useState(true);
   const [cropUrl, setCropUrl] = useState('');
@@ -684,6 +740,32 @@ function DetailPanel({
       </header>
 
       <div className="ai-detail-body">
+        {preview && dup && (dup.pack.length > 0 || dup.batch.length > 0) && (
+          <div className="card dup-card">
+            <div style={{ fontWeight: 600, marginBottom: 8, color: 'var(--bad)' }}>
+              疑似重复（{dup.pack.length + dup.batch.length}）
+            </div>
+            {dup.pack.map((m) => (
+              <div key={m.item.id} className="dup-row">
+                <div className="row between">
+                  <span className="chip warn">题库已有 {m.item.id}</span>
+                  <span className="muted">{Math.round(m.score * 100)}%</span>
+                </div>
+                <div className="ai-stem">{m.item.stem}</div>
+              </div>
+            ))}
+            {dup.batch.map((m) => (
+              <div key={`b-${m.item.index}`} className="dup-row">
+                <div className="row between">
+                  <span className="chip warn">本批待确认 #{m.item.index + 1}</span>
+                  <span className="muted">{Math.round(m.score * 100)}%</span>
+                </div>
+                <div className="ai-stem">{m.item.stem}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {preview ? (
           <div className="card">
             <RichText text={item.stem} packId="" className="q-stem" />
@@ -873,6 +955,26 @@ function DetailPanel({
                 onChange={(e) => onPatch({ chapter: e.target.value })}
               />
             </div>
+
+            {images.length > 1 && (
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>选择图片（本题来自第几张）</div>
+                <div className="ai-thumbs">
+                  {images.map((url, i) => (
+                    <button
+                      key={i}
+                      className={`ai-pick ${(item.imageIndex ?? 0) === i ? 'active' : ''}`}
+                      onClick={() => onPatch({ imageIndex: i, hasImage: true })}
+                    >
+                      <img src={url} alt={`第 ${i + 1} 张`} />
+                    </button>
+                  ))}
+                </div>
+                <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
+                  点一下就把这道题挂到那张图上，下方图片框也按那张图计算
+                </p>
+              </div>
+            )}
 
             {item.hasImage && sourceImage && (
               <div className="card" ref={imgCardRef}>

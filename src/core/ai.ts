@@ -56,7 +56,8 @@ export const RECORD_SYSTEM_PROMPT = `你是题库录入助手。用户会给你�
 4. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）；反斜杠只写一层（如 \frac{1}{2}），JSON 字符串里按标准转义一次即可，解析后不能出现双反斜杠
 5. 题干依赖图才能作答时 hasImage 置 true，并给出 imageBox（归一化 [x,y,w,h]，0~1，估算图所在区域）
 6. 原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled
-7. 图片不是题目（封面/目录/笔记）就不要调用任何工具`;
+7. 图片不是题目（封面/目录/笔记）就不要调用任何工具
+8. 有多张图片时，每道 add_question 必须带 imageIndex，标明这道题来自第几张图（从 0 开始，按输入顺序）；图片依赖图时 imageBox 也相对这张图`;
 
 /** 录题工具（与 tools/try-tools.mjs 保持一致） */
 export const AI_TOOLS = [
@@ -92,6 +93,7 @@ export const AI_TOOLS = [
             maxItems: 4,
             description: 'hasImage 时的截图区域，归一化 [x,y,w,h]，0~1',
           },
+          imageIndex: { type: 'integer', description: '多张图片时，这道题来自第几张图（从 0 开始，按输入顺序）；只有一张可省略' },
           aiFilled: { type: 'array', items: { type: 'string' }, description: '由你补充或计算的字段名' },
         },
         required: ['type', 'stem'],
@@ -109,7 +111,7 @@ export const AI_TOOLS = [
           index: { type: 'integer', description: '题目序号，从 0 开始' },
           field: {
             type: 'string',
-            enum: ['type', 'stem', 'options', 'answer', 'blanks', 'refAnswer', 'analysis', 'chapter', 'hasImage', 'imageBox'],
+            enum: ['type', 'stem', 'options', 'answer', 'blanks', 'refAnswer', 'analysis', 'chapter', 'hasImage', 'imageBox', 'imageIndex'],
           },
           value: {},
         },
@@ -287,6 +289,8 @@ export interface AIQuestion {
   chapter?: string;
   hasImage?: boolean;
   imageBox?: number[];
+  /** 多张图片时，这道题来自第几张图（从 0 开始） */
+  imageIndex?: number;
   aiFilled?: string[];
 }
 

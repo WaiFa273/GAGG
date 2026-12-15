@@ -293,7 +293,7 @@ export default function QuestionEdit() {
             <span style={{ fontWeight: 600 }}>选项</span>
             <span className="muted">
               正确答案：
-              <b style={{ color: 'var(--primary)' }}>{answerStr || '未设置'}</b>
+              <b style={{ color: 'var(--primary)' }}>{answerStr || '待设置'}</b>
             </span>
           </div>
           {(q.options ?? []).map((o, i) => (
@@ -325,7 +325,7 @@ export default function QuestionEdit() {
             <div className="muted" style={{ marginBottom: 6 }}>
               答案{q.type === 'multi' ? '（多选，如 ACD）' : '（单选，如 B）'}
             </div>
-            <div className="row" style={{ gap: 8 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               {letters.map((k) => {
                 const picked = (q.answer ?? []).includes(k);
                 return (
@@ -348,6 +348,13 @@ export default function QuestionEdit() {
                   </button>
                 );
               })}
+              <button
+                className="btn ghost"
+                style={{}}
+                onClick={() => patch({ answer: [] })}
+              >
+                待设置
+              </button>
             </div>
           </div>
         </div>
@@ -373,6 +380,9 @@ export default function QuestionEdit() {
                 {label}
               </button>
             ))}
+            <button className="btn ghost" style={{ flex: 1 }} onClick={() => patch({ answer: [] })}>
+              待设置
+            </button>
           </div>
         </div>
       )}

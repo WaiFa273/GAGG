@@ -3,9 +3,11 @@
  * 思路：题干归一化（去 LaTeX 命令、空白、标点）后取字符二元组，算 Dice 相似度。
  */
 
-/** 归一化题干：小写、去 LaTeX 命令、去空白与常见标点 */
+/** 归一化题干：小写、去 LaTeX 命令、去 markdown 图片引用、去空白与常见标点 */
 export function normalizeStem(s: string): string {
   return s
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // 去掉 ![](img/xxx.jpg)，带图题只比题干文字
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 普通链接保留文字
     .toLowerCase()
     .replace(/\\[a-z]+/gi, '') // \frac \cup 之类的命令名
     .replace(/[{}$^_\s，。、；：？！,.;:?!'"“”‘’`()（）\[\]【】<>《》~-]/g, '');

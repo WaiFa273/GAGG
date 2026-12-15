@@ -931,7 +931,7 @@ function DetailPanel({
                 ) : item.refAnswer ? (
                   <RichText text={item.refAnswer.slice(0, 200) + (item.refAnswer.length > 200 ? '…' : '')} packId="" />
                 ) : (
-                  <span className="muted">（未给出答案）</span>
+                  <span className="muted">（待设置）</span>
                 )}
               </span>
             </div>
@@ -1008,7 +1008,16 @@ function DetailPanel({
 
             {(item.type === 'single' || item.type === 'multi' || item.type === 'judge') && (
               <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>答案</div>
+                <div className="row between" style={{ marginBottom: 8 }}>
+                  <div style={{ fontWeight: 600 }}>答案</div>
+                  <button
+                    className="btn ghost"
+                    style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+                    onClick={() => onPatch({ answer: [] })}
+                  >
+                    待设置
+                  </button>
+                </div>
                 <input
                   className="blank-input"
                   value={(item.answer ?? []).join(' / ')}
@@ -1257,7 +1266,7 @@ function PreviewCard({ q }: { q: PreviewQ }) {
           ) : q.refAnswer ? (
             <RichText text={q.refAnswer.slice(0, 200) + (q.refAnswer.length > 200 ? '…' : '')} packId="" />
           ) : (
-            <span className="muted">（未给出答案）</span>
+            <span className="muted">（待设置）</span>
           )}
         </span>
       </div>

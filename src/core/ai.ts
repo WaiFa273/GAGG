@@ -46,7 +46,8 @@ export async function hasAIConfig(): Promise<boolean> {
 /* ---------------- 录题的 system prompt ---------------- */
 
 /** 工具调用版的 system prompt：必须通过工具产出，不要文字回复 */
-export function recordSystemPrompt(genAnswer: boolean): string {
+export function recordSystemPrompt(genAnswer: boolean, groups: string[] = []): string {
+  const groupList = groups.length ? groups.map((g) => `- ${g}`).join('\n') : '（题库里还没有分组）';
   const answerRule = genAnswer
     ? '原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled'
     : '只做录入、不做题：原文没给答案就留空（不要自己算、不要猜），不要写 analysis / refAnswer 等解析或解答；不要填 aiFilled';
@@ -68,6 +69,10 @@ export function recordSystemPrompt(genAnswer: boolean): string {
 7. ${answerRule}
 8. 图片不是题目（封面/目录/笔记）就不要调用任何工具
 9. 有多张图片时，每道 add_question 必须带 imageIndex，标明这道题来自第几张图（从 0 开始，按输入顺序）；图片依赖图时 imageBox 也相对这张图
+10. 每道题给 group（建议分组名）和 difficulty（难度：1=易 2=中 3=难）。
+   - group 必须原样照抄下面已有分组名里的一个（完整名字，不要缩写）；只有完全不合适时，才写一个新的简短分组名。
+   - 已有分组：
+${groupList}
 
 再次强调：把输入里所有题目全部录完才算结束，不能中途停下。`;
 }
@@ -107,6 +112,8 @@ export const AI_TOOLS = [
             description: 'hasImage 时的截图区域，归一化 [x,y,w,h]，0~1',
           },
           imageIndex: { type: 'integer', description: '多张图片时，这道题来自第几张图（从 0 开始，按输入顺序）；只有一张可省略' },
+          group: { type: 'string', description: '建议分组名：从已有分组里选一个，或提出一个新的简短分组名' },
+          difficulty: { type: 'integer', enum: [1, 2, 3], description: '难度：1=易 2=中 3=难' },
           aiFilled: { type: 'array', items: { type: 'string' }, description: '由你补充或计算的字段名' },
         },
         required: ['type', 'stem'],
@@ -124,7 +131,7 @@ export const AI_TOOLS = [
           index: { type: 'integer', description: '题目序号，从 0 开始' },
           field: {
             type: 'string',
-            enum: ['type', 'stem', 'options', 'answer', 'blanks', 'refAnswer', 'analysis', 'chapter', 'hasImage', 'imageBox', 'imageIndex'],
+            enum: ['type', 'stem', 'options', 'answer', 'blanks', 'refAnswer', 'analysis', 'chapter', 'hasImage', 'imageBox', 'imageIndex', 'group', 'difficulty'],
           },
           value: {},
         },
@@ -192,6 +199,7 @@ export async function recognizeStream(
   parts: AIPart[],
   h: RecordHandlers,
   streamId?: string,
+  groups: string[] = [],
 ): Promise<StreamResult> {
   const cfg = await getAIConfig();
   if (!cfg) throw new Error('还没有配置 AI（设置 → AI 录入）');
@@ -243,7 +251,7 @@ export async function recognizeStream(
     body: {
       model: cfg.model,
       messages: [
-        { role: 'system', content: recordSystemPrompt(cfg.genAnswer ?? false) },
+        { role: 'system', content: recordSystemPrompt(cfg.genAnswer ?? false, groups) },
         { role: 'user', content },
       ],
       tools: AI_TOOLS,
@@ -317,6 +325,10 @@ export interface AIQuestion {
   imageBox?: number[];
   /** 多张图片时，这道题来自第几张图（从 0 开始） */
   imageIndex?: number;
+  /** 建议分组名（已有分组名或新分组名） */
+  group?: string;
+  /** 难度 1=易 2=中 3=难 */
+  difficulty?: number;
   aiFilled?: string[];
 }
 

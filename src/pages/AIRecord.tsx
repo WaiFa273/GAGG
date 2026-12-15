@@ -9,12 +9,22 @@ import {
   type AIPart,
   type AIQuestion,
 } from '../core/ai';
-import { db, getOrCreateDefaultGroup } from '../core/db';
+import { db, getOrCreateDefaultGroup, groupLabel, sortGroups, DEFAULT_GROUP_TITLE } from '../core/db';
 import { findDuplicates, type DupResult } from '../core/dedup';
-import { QTYPE_LABEL, type QType, type Question } from '../core/types';
+import { DIFF_LABEL, QTYPE_LABEL, type QType, type Question, type Group } from '../core/types';
 import { RichText } from '../ui/RichText';
+import { PreviewCard } from '../ui/PreviewCard';
 
 type Item = AIQuestion & { on: boolean; extraImages?: string[] };
+
+/** AI 写的分组名可能是已有分组名的缩写/字数差不多，做一次宽松匹配 */
+function matchGroupLabel(want: string, labels: string[]): string {
+  const w = want.trim();
+  if (!w) return want;
+  if (labels.includes(w)) return w;
+  const hit = labels.find((l) => l.includes(w) || w.includes(l));
+  return hit ?? want;
+}
 
 /** 按归一化坐标 [x,y,w,h] 从原图裁剪 */
 async function cropImage(dataUrl: string, box: number[]): Promise<Blob> {
@@ -89,17 +99,19 @@ export default function AIRecord() {
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const [committing, setCommitting] = useState(false);
   const [packQs, setPackQs] = useState<Question[]>([]);
+  const [groupLabels, setGroupLabels] = useState<string[]>([]);
 
-  // 题库已有题（去重对比用），只在进入页面时读一次
+  // 题库已有题（去重对比用）与分组名（AI 建议分组用），只在进入页面时读一次
   useEffect(() => {
     let alive = true;
-    void db.questions
-      .where('packId')
-      .equals(packId)
-      .toArray()
-      .then((qs) => {
-        if (alive) setPackQs(qs);
-      });
+    void (async () => {
+      const qs = await db.questions.where('packId').equals(packId).toArray();
+      const gs = await db.groups.where('packId').equals(packId).toArray();
+      if (!alive) return;
+      setPackQs(qs);
+      const byId = new Map(qs.map((q) => [q.id, q]));
+      setGroupLabels(sortGroups(gs).map((g) => groupLabel(g, byId)));
+    })();
     return () => {
       alive = false;
     };
@@ -151,7 +163,8 @@ export default function AIRecord() {
       setLog(['开始识别…']);
       const r = await recognizeStream(parts, {
         onAdd: (q) => {
-          setItems((prev) => [...prev, { ...q, on: true }]);
+          const g = q.group ? matchGroupLabel(q.group, groupLabels) : q.group;
+          setItems((prev) => [...prev, { ...q, group: g, on: true }]);
           setLog((prev) => [
             ...prev.slice(-30),
             `+${((Date.now() - t0) / 1000).toFixed(1)}s 添加：${q.stem.slice(0, 24)}…`,
@@ -171,7 +184,7 @@ export default function AIRecord() {
         onReason: (t) => {
           setReason((prev) => (prev + t).slice(-3000));
         },
-      });
+      }, undefined, groupLabels);
       setUsage(r.usage);
       if (r.usage) {
         const cents =
@@ -313,7 +326,12 @@ export default function AIRecord() {
       const used = new Set(qs.map((x) => x.id));
 
       const def = await getOrCreateDefaultGroup(packId);
-      const newIds: string[] = [];
+      const gs0 = await db.groups.where('packId').equals(packId).toArray();
+      const byId0 = new Map(qs.map((q) => [q.id, q]));
+      const labelMap = new Map<string, Group>();
+      for (const g of gs0) labelMap.set(groupLabel(g, byId0), g);
+      let maxGroupNo = gs0.reduce((m, g) => Math.max(m, g.groupNo), 0);
+      const touched = new Set<Group>();
       const imgCache = new Map<string, string>();
       let manSeq = 0;
 
@@ -367,13 +385,35 @@ export default function AIRecord() {
           ...(it.refAnswer ? { refAnswer: it.refAnswer } : {}),
           ...(it.analysis ? { analysis: it.analysis } : {}),
           ...(it.chapter ? { chapter: it.chapter } : {}),
+          ...(it.difficulty ? { difficulty: it.difficulty } : {}),
         });
-        newIds.push(id);
+
+        // 归组：AI 建议/用户选的分组；没有就进默认分组；不认识的名字 = 新建分组
+        let target: Group = def;
+        const want = (it.group ?? '').trim();
+        if (want && want !== DEFAULT_GROUP_TITLE) {
+          let g = labelMap.get(want);
+          if (!g) {
+            const hitLabel = [...labelMap.keys()].find((l) => l.includes(want) || want.includes(l));
+            if (hitLabel) g = labelMap.get(hitLabel);
+          }
+          if (!g) {
+            maxGroupNo += 1;
+            const ng: Group = { packId, groupNo: maxGroupNo, questionIds: [], title: want, createdAt: Date.now() };
+            ng.id = await db.groups.add(ng);
+            labelMap.set(want, ng);
+            g = ng;
+          }
+          target = g;
+        }
+        target.questionIds.push(id);
+        target.updatedAt = Date.now();
+        touched.add(target);
       }
 
-      def.questionIds.push(...newIds);
-      def.updatedAt = Date.now();
-      await db.groups.put(def);
+      for (const g of touched) {
+        await db.groups.put(g);
+      }
 
       const p = await db.packs.get(packId);
       if (p) {
@@ -617,6 +657,8 @@ export default function AIRecord() {
                       <span className="chip danger">疑似重复</span>
                     )}
                     {it.chapter && <span className="muted">{it.chapter}</span>}
+                    {it.difficulty ? <span className="muted">{DIFF_LABEL[it.difficulty]}</span> : null}
+                    {it.group && <span className="muted">{it.group}</span>}
                   </div>
                   <div className="ai-stem clamp2">{it.stem}</div>
                 </button>
@@ -664,6 +706,8 @@ export default function AIRecord() {
           item={items[detailIdx]}
           images={images}
           items={items}
+          packId={packId}
+          groupLabels={groupLabels}
           dup={dups[detailIdx]}
           onClose={() => setDetailIdx(null)}
           onPatch={(p) => updateFieldsByIndex(detailIdx, p)}
@@ -682,6 +726,8 @@ function DetailPanel({
   item,
   images,
   items,
+  packId,
+  groupLabels,
   dup,
   onClose,
   onPatch,
@@ -692,6 +738,8 @@ function DetailPanel({
   item: Item;
   images: string[];
   items: Item[];
+  packId: string;
+  groupLabels: string[];
   dup?: DupResult<Question>;
   onClose: () => void;
   onPatch: (p: Partial<Item>) => void;
@@ -855,14 +903,14 @@ function DetailPanel({
           </div>
           <div className="dup-pages" ref={dupScroller} onScroll={onDupScroll}>
             <div className="dup-page">
-              <PreviewCard q={item} />
+              <PreviewCard q={item} packId={packId} imgUrls={[cropUrl, ...(item.extraImages ?? [])]} />
               <button className="btn danger block" onClick={onDeleteSelf}>
                 删除本题
               </button>
             </div>
             {dup!.pack.map((m) => (
               <div className="dup-page" key={m.item.id}>
-                <PreviewCard q={m.item} />
+                <PreviewCard q={m.item} packId={packId} />
                 <button className="btn danger block" onClick={() => onDeletePack(m.item.id)}>
                   删除这道重复题（题库）
                 </button>
@@ -870,7 +918,7 @@ function DetailPanel({
             ))}
             {dup!.batch.map((m) => (
               <div className="dup-page" key={`b${m.item.index}`}>
-                <PreviewCard q={items[m.item.index]} />
+                <PreviewCard q={items[m.item.index]} packId={packId} />
                 <button className="btn danger block" onClick={() => onDeleteBatch(m.item.index)}>
                   删除这道重复题（本批）
                 </button>
@@ -882,6 +930,12 @@ function DetailPanel({
         <div className="ai-detail-body">
         {preview ? (
           <div className="card">
+            {(item.group || item.difficulty) && (
+              <div className="row" style={{ gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                {item.difficulty ? <span className="chip">难度 {DIFF_LABEL[item.difficulty]}</span> : null}
+                {item.group ? <span className="chip">建议分组：{item.group}</span> : null}
+              </div>
+            )}
             <RichText text={item.stem} packId="" className="q-stem" />
             {cropUrl && (
               <div className="ai-preview-img">
@@ -1084,6 +1138,59 @@ function DetailPanel({
               />
             </div>
 
+            <div className="card">
+              <div className="row between" style={{ marginBottom: 8 }}>
+                <div style={{ fontWeight: 600 }}>分组</div>
+                {item.group && !groupLabels.includes(item.group) && (
+                  <span className="muted">AI 建议新建</span>
+                )}
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {Array.from(new Set([...groupLabels, ...(item.group ? [item.group] : [])])).map((label) => {
+                  const on = (item.group ?? '') === label;
+                  const isNew = !groupLabels.includes(label);
+                  return (
+                    <button
+                      key={label}
+                      className="btn"
+                      style={{
+                        minHeight: 34,
+                        padding: '0 12px',
+                        fontSize: 13,
+                        ...(on ? { background: 'var(--primary)', color: '#fff' } : {}),
+                      }}
+                      onClick={() => onPatch({ group: on ? undefined : label })}
+                    >
+                      {label}
+                      {isNew ? '（新）' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
+                不选就进默认分组；AI 给的分组不合适可以改
+              </p>
+            </div>
+
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>难度</div>
+              <div className="row" style={{ gap: 8 }}>
+                {[1, 2, 3].map((d) => (
+                  <button
+                    key={d}
+                    className="btn"
+                    style={{
+                      flex: 1,
+                      ...(item.difficulty === d ? { background: 'var(--primary)', color: '#fff' } : {}),
+                    }}
+                    onClick={() => onPatch({ difficulty: item.difficulty === d ? undefined : d })}
+                  >
+                    {DIFF_LABEL[d]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {images.length > 1 && (
               <div className="card">
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>选择图片（本题来自第几张）</div>
@@ -1220,68 +1327,6 @@ function DetailPanel({
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-/* ================= 只读预览卡片（重复对比用） ================= */
-
-type PreviewQ = {
-  stem: string;
-  options?: { k: string; v: string }[];
-  answer?: string[];
-  blanks?: string[][];
-  refAnswer?: string;
-  analysis?: string;
-};
-
-function PreviewCard({ q }: { q: PreviewQ }) {
-  return (
-    <div className="card">
-      <RichText text={q.stem} packId="" className="q-stem" />
-      {q.options?.length ? (
-        <div className="options" style={{ marginTop: 10 }}>
-          {q.options.map((o) => (
-            <div key={o.k} className="ai-opt">
-              <b>{o.k}</b>
-              <RichText text={o.v} packId="" />
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <div className="ai-answer">
-        <span className="ai-answer-label">答案</span>
-        <span className="ai-answer-body">
-          {q.answer?.length ? (
-            <RichText text={q.answer.join(' / ')} packId="" />
-          ) : q.blanks?.length ? (
-            <span>
-              {q.blanks.map((b, i) => (
-                <span key={i}>
-                  {i > 0 ? ' / ' : ''}
-                  <RichText text={b.join(' 或 ')} packId="" />
-                </span>
-              ))}
-            </span>
-          ) : q.refAnswer ? (
-            <RichText text={q.refAnswer.slice(0, 200) + (q.refAnswer.length > 200 ? '…' : '')} packId="" />
-          ) : (
-            <span className="muted">（待设置）</span>
-          )}
-        </span>
-      </div>
-      {q.refAnswer ? (
-        <div className="ai-line">
-          <span className="muted">解答</span>
-          <RichText text={q.refAnswer} packId="" />
-        </div>
-      ) : null}
-      {q.analysis ? (
-        <div className="ai-line">
-          <span className="muted">解析</span>
-          <RichText text={q.analysis} packId="" />
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -10,6 +10,8 @@ export interface AIConfig {
   model: string;
   /** 是否开启思考模式。默认开启：识图与出题质量更好，输出上限已拉到 384K */
   thinking?: boolean;
+  /** 录入时是否让 AI 顺便做题补答案/解析。默认关闭，速度优先 */
+  genAnswer?: boolean;
 }
 
 const DEFAULT_BASE = 'https://api.deepseek.com';
@@ -23,6 +25,7 @@ export async function getAIConfig(): Promise<AIConfig | null> {
     apiKey: c.apiKey,
     model: c.model || DEFAULT_MODEL,
     thinking: c.thinking ?? true,
+    genAnswer: c.genAnswer ?? false,
   };
 }
 
@@ -32,6 +35,7 @@ export async function saveAIConfig(c: AIConfig): Promise<void> {
     apiKey: c.apiKey.trim(),
     model: c.model.trim() || DEFAULT_MODEL,
     thinking: !!c.thinking,
+    genAnswer: !!c.genAnswer,
   });
 }
 
@@ -42,7 +46,12 @@ export async function hasAIConfig(): Promise<boolean> {
 /* ---------------- 录题的 system prompt ---------------- */
 
 /** 工具调用版的 system prompt：必须通过工具产出，不要文字回复 */
-export const RECORD_SYSTEM_PROMPT = `你是题库录入助手。用户会给你题目图片和/或文本，请把它们整理成结构化题目。
+export function recordSystemPrompt(genAnswer: boolean): string {
+  const answerRule = genAnswer
+    ? '原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled'
+    : '只做录入、不做题：原文没给答案就留空（不要自己算、不要猜），不要写 analysis / refAnswer 等解析或解答；不要填 aiFilled';
+
+  return `你是题库录入助手。用户会给你题目图片和/或文本，请把它们整理成结构化题目。
 
 工作方式：你必须通过调用工具来产出结果，不要输出文字回复。
 - 每识别出一道题，调用一次 add_question
@@ -50,14 +59,18 @@ export const RECORD_SYSTEM_PROMPT = `你是题库录入助手。用户会给你�
 - 认为某条不是题目或重复，用 delete_question
 
 规则：
-1. 按输入顺序输出，不要重排
-2. 题干、选项、数据必须忠实原文；看不清或原文没有的，不要猜
-3. 题干里去题号（"1."、"例题2"），但教材出处保留
-4. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）；反斜杠只写一层（如 \frac{1}{2}），JSON 字符串里按标准转义一次即可，解析后不能出现双反斜杠
-5. 题干依赖图才能作答时 hasImage 置 true，并给出 imageBox（归一化 [x,y,w,h]，0~1，估算图所在区域）
-6. 原文没给答案时，你自己算出来并填进 answer/refAnswer/analysis，同时把字段名列进 aiFilled
-7. 图片不是题目（封面/目录/笔记）就不要调用任何工具
-8. 有多张图片时，每道 add_question 必须带 imageIndex，标明这道题来自第几张图（从 0 开始，按输入顺序）；图片依赖图时 imageBox 也相对这张图`;
+1. 【必须完整录完】输入里有多少道题就调用多少次 add_question，一道都不能漏。不管图片里有几道题，都要全部录完才能结束回复，绝不能只录前几道就停下来。全部图片和文字处理完才算完成。
+2. 按输入顺序输出，不要重排
+3. 题干、选项、数据必须忠实原文；看不清或原文没有的，不要猜
+4. 题干里去题号（"1."、"例题2"），但教材出处保留
+5. 公式必须用 LaTeX（$...$ 行内，$$...$$ 独立行）；反斜杠只写一层（如 \frac{1}{2}），JSON 字符串里按标准转义一次即可，解析后不能出现双反斜杠
+6. 题干依赖图才能作答时 hasImage 置 true，并给出 imageBox（归一化 [x,y,w,h]，0~1，估算图所在区域）
+7. ${answerRule}
+8. 图片不是题目（封面/目录/笔记）就不要调用任何工具
+9. 有多张图片时，每道 add_question 必须带 imageIndex，标明这道题来自第几张图（从 0 开始，按输入顺序）；图片依赖图时 imageBox 也相对这张图
+
+再次强调：把输入里所有题目全部录完才算结束，不能中途停下。`;
+}
 
 /** 录题工具（与 tools/try-tools.mjs 保持一致） */
 export const AI_TOOLS = [
@@ -129,6 +142,16 @@ export const AI_TOOLS = [
   },
 ];
 
+/** 把非法 JSON 转义（如 \frac 里的 \f）补成合法，再试一次解析 */
+function repairJson(raw: string): Record<string, unknown> | null {
+  try {
+    const fixed = raw.replace(/(?<!\\)\\([^"\\/bfnrtu])/g, '\\\\$1');
+    return JSON.parse(fixed);
+  } catch {
+    return null;
+  }
+}
+
 /** 模型偶尔多写一层反斜杠（\\frac），渲染会炸；只修后面跟字母的，不动换行 */
 export function fixLatex(s: string): string {
   return s.replace(/\\+(?=[a-zA-Z])/g, '\\');
@@ -192,7 +215,10 @@ export async function recognizeStream(
     try {
       parsed = JSON.parse(c.args);
     } catch {
-      return; // arguments 还没收完
+      // 可能还没收完；也可能是模型写了非法转义（如 \frac 单反斜杠）
+      const repaired = repairJson(c.args);
+      if (!repaired) return;
+      parsed = repaired;
     }
     c.applied = true;
     calls += 1;
@@ -217,7 +243,7 @@ export async function recognizeStream(
     body: {
       model: cfg.model,
       messages: [
-        { role: 'system', content: RECORD_SYSTEM_PROMPT },
+        { role: 'system', content: recordSystemPrompt(cfg.genAnswer ?? false) },
         { role: 'user', content },
       ],
       tools: AI_TOOLS,
@@ -349,7 +375,7 @@ export async function recognizeQuestions(parts: AIPart[]): Promise<AICallResult>
     {
       model: cfg.model,
       messages: [
-        { role: 'system', content: RECORD_SYSTEM_PROMPT },
+        { role: 'system', content: recordSystemPrompt(cfg.genAnswer ?? false) },
         { role: 'user', content },
       ],
       temperature: 0.2,

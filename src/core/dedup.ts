@@ -25,18 +25,14 @@ export function diceSimilarity(a: Set<string>, b: Set<string>): number {
   return (2 * inter) / (a.size + b.size);
 }
 
-export interface DupPoolItem {
-  stem: string;
-}
-
 export interface DupMatch<T> {
   item: T;
   score: number;
 }
 
-export interface DupResult {
+export interface DupResult<T = unknown> {
   /** 与题库已有题相似 */
-  pack: DupMatch<{ id: string; stem: string }>[];
+  pack: DupMatch<T>[];
   /** 与本批待确认的其他题相似 */
   batch: DupMatch<{ index: number; stem: string }>[];
 }
@@ -44,28 +40,28 @@ export interface DupResult {
 /**
  * 计算待确认列表里每道题的疑似重复。
  * @param items 当前待确认题目（stem）
- * @param packPool 题库已有题（id + stem）
+ * @param packPool 题库已有题（至少要 id + stem）
  * @param threshold 相似度阈值，默认 0.82
  */
-export function findDuplicates(
+export function findDuplicates<T extends { stem: string }>(
   items: string[],
-  packPool: { id: string; stem: string }[],
+  packPool: T[],
   threshold = 0.82,
-): DupResult[] {
+): DupResult<T>[] {
   const norm = (s: string) => bigrams(normalizeStem(s));
   const itemSets = items.map(norm);
   const packSets = packPool.map((p) => ({ p, set: norm(p.stem) }));
 
   return items.map((_, i) => {
     const a = itemSets[i];
-    const pack: DupResult['pack'] = [];
+    const pack: DupMatch<T>[] = [];
     for (const { p, set } of packSets) {
       const s = diceSimilarity(a, set);
       if (s >= threshold) pack.push({ item: p, score: s });
     }
     pack.sort((x, y) => y.score - x.score);
 
-    const batch: DupResult['batch'] = [];
+    const batch: DupMatch<{ index: number; stem: string }>[] = [];
     items.forEach((_, j) => {
       if (j === i) return;
       const s = diceSimilarity(a, itemSets[j]);

@@ -10,11 +10,11 @@ import {
   type AIQuestion,
 } from '../core/ai';
 import { db, getOrCreateDefaultGroup } from '../core/db';
-import { findDuplicates } from '../core/dedup';
-import { QTYPE_LABEL, type QType } from '../core/types';
+import { findDuplicates, type DupResult } from '../core/dedup';
+import { QTYPE_LABEL, type QType, type Question } from '../core/types';
 import { RichText } from '../ui/RichText';
 
-type Item = AIQuestion & { on: boolean };
+type Item = AIQuestion & { on: boolean; extraImages?: string[] };
 
 /** 按归一化坐标 [x,y,w,h] 从原图裁剪 */
 async function cropImage(dataUrl: string, box: number[]): Promise<Blob> {
@@ -88,7 +88,7 @@ export default function AIRecord() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const [committing, setCommitting] = useState(false);
-  const [packQs, setPackQs] = useState<{ id: string; stem: string }[]>([]);
+  const [packQs, setPackQs] = useState<Question[]>([]);
 
   // 题库已有题（去重对比用），只在进入页面时读一次
   useEffect(() => {
@@ -98,7 +98,7 @@ export default function AIRecord() {
       .equals(packId)
       .toArray()
       .then((qs) => {
-        if (alive) setPackQs(qs.map((q) => ({ id: q.id, stem: q.stem })));
+        if (alive) setPackQs(qs);
       });
     return () => {
       alive = false;
@@ -204,6 +204,48 @@ export default function AIRecord() {
     setItems((prev) => prev.map((it, i) => (i === index ? ({ ...it, ...p } as Item) : it)));
   }
 
+  /* ---------- 重复题便捷删除 ---------- */
+
+  function deleteBatchItem(index: number) {
+    setItems((prev) => prev.filter((_, i) => i !== index));
+    setSelected((prev) => {
+      const next = new Set<number>();
+      prev.forEach((i) => {
+        if (i === index) return;
+        next.add(i > index ? i - 1 : i);
+      });
+      return next;
+    });
+    setDetailIdx((prev) => {
+      if (prev === null) return prev;
+      if (prev === index) return null;
+      return prev > index ? prev - 1 : prev;
+    });
+  }
+
+  async function deletePackQuestion(id: string) {
+    try {
+      await db.questions.delete(id);
+      const gs = await db.groups.where('packId').equals(packId).toArray();
+      for (const g of gs) {
+        if (g.questionIds.includes(id)) {
+          g.questionIds = g.questionIds.filter((x) => x !== id);
+          g.updatedAt = Date.now();
+          await db.groups.put(g);
+        }
+      }
+      await db.stats.delete(id);
+      setPackQs((prev) => prev.filter((q) => q.id !== id));
+      const p = await db.packs.get(packId);
+      if (p) {
+        const total = await db.questions.where('packId').equals(packId).count();
+        await db.packs.put({ ...p, count: total });
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   /* ---------- 面板拖拽 ---------- */
 
   const drag = useRef<{ y: number } | null>(null);
@@ -273,6 +315,7 @@ export default function AIRecord() {
       const def = await getOrCreateDefaultGroup(packId);
       const newIds: string[] = [];
       const imgCache = new Map<string, string>();
+      let manSeq = 0;
 
       for (const it of chosen) {
         seq += 1;
@@ -299,6 +342,16 @@ export default function AIRecord() {
             imgCache.set(key, imgName);
           }
           stem = `${stem}\n\n![](${imgName})`;
+        }
+
+        // 手动添加的图片：原样入库，多张都挂到题干
+        if (it.extraImages?.length) {
+          for (const url of it.extraImages) {
+            manSeq += 1;
+            const manName = `img/man-${Date.now()}-${manSeq}.jpg`;
+            await db.images.put({ key: `${packId}:${manName}`, packId, blob: dataUrlToBlob(url) });
+            stem = `${stem}\n\n![](${manName})`;
+          }
         }
 
         await db.questions.put({
@@ -610,9 +663,13 @@ export default function AIRecord() {
         <DetailPanel
           item={items[detailIdx]}
           images={images}
+          items={items}
           dup={dups[detailIdx]}
           onClose={() => setDetailIdx(null)}
           onPatch={(p) => updateFieldsByIndex(detailIdx, p)}
+          onDeleteSelf={() => deleteBatchItem(detailIdx)}
+          onDeleteBatch={deleteBatchItem}
+          onDeletePack={deletePackQuestion}
         />
       )}
     </div>
@@ -624,20 +681,33 @@ export default function AIRecord() {
 function DetailPanel({
   item,
   images,
+  items,
   dup,
   onClose,
   onPatch,
+  onDeleteSelf,
+  onDeleteBatch,
+  onDeletePack,
 }: {
   item: Item;
   images: string[];
-  dup?: ReturnType<typeof findDuplicates>[number];
+  items: Item[];
+  dup?: DupResult<Question>;
   onClose: () => void;
   onPatch: (p: Partial<Item>) => void;
+  onDeleteSelf: () => void;
+  onDeleteBatch: (index: number) => void;
+  onDeletePack: (id: string) => void;
 }) {
   const sourceImage = images[item.imageIndex ?? 0] ?? images[0];
   // 默认预览：进来先看对不对，要改再点「编辑」
   const [preview, setPreview] = useState(true);
   const [cropUrl, setCropUrl] = useState('');
+  const dupTotal = dup ? dup.pack.length + dup.batch.length : 0;
+  const showCompare = preview && dupTotal > 0;
+  const [dupTab, setDupTab] = useState(0);
+  const dupScroller = useRef<HTMLDivElement>(null);
+  const extraRef = useRef<HTMLInputElement>(null);
   const [fbOpen, setFbOpen] = useState(false);
   const [fbText, setFbText] = useState('');
   const [fbImage, setFbImage] = useState<string | undefined>();
@@ -673,6 +743,24 @@ function DetailPanel({
       alive = false;
     };
   }, [item.hasImage, item.imageBox, sourceImage]);
+
+  // 重复候选变了（删除后）：回到第一页
+  useEffect(() => {
+    setDupTab(0);
+    dupScroller.current?.scrollTo({ left: 0 });
+  }, [dupTotal]);
+
+  function selectDup(i: number) {
+    setDupTab(i);
+    const el = dupScroller.current;
+    if (el) el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' });
+  }
+  function onDupScroll() {
+    const el = dupScroller.current;
+    if (!el || !el.clientWidth) return;
+    const i = Math.round(el.scrollLeft / el.clientWidth);
+    if (i !== dupTab) setDupTab(i);
+  }
 
   function changeType(t: QType) {
     const p: Partial<Item> = { type: t };
@@ -739,33 +827,59 @@ function DetailPanel({
         </button>
       </header>
 
-      <div className="ai-detail-body">
-        {preview && dup && (dup.pack.length > 0 || dup.batch.length > 0) && (
-          <div className="card dup-card">
-            <div style={{ fontWeight: 600, marginBottom: 8, color: 'var(--bad)' }}>
-              疑似重复（{dup.pack.length + dup.batch.length}）
+      {showCompare ? (
+        <div className="dup-compare">
+          <div className="dup-banner">疑似重复 · {dupTotal} 道相似题，左右滑动对比</div>
+          <div className="dup-tabs">
+            <button className={`dup-tab ${dupTab === 0 ? 'active' : ''}`} onClick={() => selectDup(0)}>
+              本题
+            </button>
+            {dup!.pack.map((m, i) => (
+              <button
+                key={m.item.id}
+                className={`dup-tab ${dupTab === i + 1 ? 'active' : ''}`}
+                onClick={() => selectDup(i + 1)}
+              >
+                题库 {m.item.id} · {Math.round(m.score * 100)}%
+              </button>
+            ))}
+            {dup!.batch.map((m, i) => (
+              <button
+                key={`b${m.item.index}`}
+                className={`dup-tab ${dupTab === 1 + dup!.pack.length + i ? 'active' : ''}`}
+                onClick={() => selectDup(1 + dup!.pack.length + i)}
+              >
+                本批 #{m.item.index + 1} · {Math.round(m.score * 100)}%
+              </button>
+            ))}
+          </div>
+          <div className="dup-pages" ref={dupScroller} onScroll={onDupScroll}>
+            <div className="dup-page">
+              <PreviewCard q={item} />
+              <button className="btn danger block" onClick={onDeleteSelf}>
+                删除本题
+              </button>
             </div>
-            {dup.pack.map((m) => (
-              <div key={m.item.id} className="dup-row">
-                <div className="row between">
-                  <span className="chip warn">题库已有 {m.item.id}</span>
-                  <span className="muted">{Math.round(m.score * 100)}%</span>
-                </div>
-                <div className="ai-stem">{m.item.stem}</div>
+            {dup!.pack.map((m) => (
+              <div className="dup-page" key={m.item.id}>
+                <PreviewCard q={m.item} />
+                <button className="btn danger block" onClick={() => onDeletePack(m.item.id)}>
+                  删除这道重复题（题库）
+                </button>
               </div>
             ))}
-            {dup.batch.map((m) => (
-              <div key={`b-${m.item.index}`} className="dup-row">
-                <div className="row between">
-                  <span className="chip warn">本批待确认 #{m.item.index + 1}</span>
-                  <span className="muted">{Math.round(m.score * 100)}%</span>
-                </div>
-                <div className="ai-stem">{m.item.stem}</div>
+            {dup!.batch.map((m) => (
+              <div className="dup-page" key={`b${m.item.index}`}>
+                <PreviewCard q={items[m.item.index]} />
+                <button className="btn danger block" onClick={() => onDeleteBatch(m.item.index)}>
+                  删除这道重复题（本批）
+                </button>
               </div>
             ))}
           </div>
-        )}
-
+        </div>
+      ) : (
+        <div className="ai-detail-body">
         {preview ? (
           <div className="card">
             <RichText text={item.stem} packId="" className="q-stem" />
@@ -785,6 +899,11 @@ function DetailPanel({
                 )}
               </div>
             )}
+            {(item.extraImages ?? []).map((url, i) => (
+              <div className="ai-preview-img" key={`x-${i}`}>
+                <img src={url} alt={`图片 ${i + 1}`} />
+              </div>
+            ))}
             {item.options?.length ? (
               <div className="options" style={{ marginTop: 10 }}>
                 {item.options.map((o) => (
@@ -976,6 +1095,55 @@ function DetailPanel({
               </div>
             )}
 
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>自加图片（可多张）</div>
+              {(item.extraImages?.length ?? 0) > 0 && (
+                <div className="ai-thumbs" style={{ marginBottom: 8 }}>
+                  {item.extraImages!.map((url, i) => (
+                    <div key={i} className="ai-thumb">
+                      <img src={url} alt={`图片 ${i + 1}`} />
+                      <button
+                        onClick={() =>
+                          onPatch({ extraImages: item.extraImages!.filter((_, x) => x !== i) })
+                        }
+                        aria-label="移除"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <input
+                ref={extraRef}
+                type="file"
+                accept="image/*"
+                multiple
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  const urls: string[] = [];
+                  for (const f of files) {
+                    try {
+                      urls.push(await fileToDataUrl(f));
+                    } catch {
+                      /* 跳过失败的 */
+                    }
+                  }
+                  if (urls.length) {
+                    onPatch({ extraImages: [...(item.extraImages ?? []), ...urls] });
+                  }
+                }}
+              />
+              <button className="btn ghost block" onClick={() => extraRef.current?.click()}>
+                ＋ 上传图片
+              </button>
+              <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
+                模型没识别出带图时，可以自己补；可多次上传
+              </p>
+            </div>
+
             {item.hasImage && sourceImage && (
               <div className="card" ref={imgCardRef}>
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>图片框（入库时按框裁剪）</div>
@@ -994,8 +1162,8 @@ function DetailPanel({
             </div>
           </>
         )}
-      </div>
-
+        </div>
+      )}
       {fbOpen && (
         <>
           <div className="sheet-mask" onClick={() => !fbBusy && setFbOpen(false)} />
@@ -1043,6 +1211,68 @@ function DetailPanel({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/* ================= 只读预览卡片（重复对比用） ================= */
+
+type PreviewQ = {
+  stem: string;
+  options?: { k: string; v: string }[];
+  answer?: string[];
+  blanks?: string[][];
+  refAnswer?: string;
+  analysis?: string;
+};
+
+function PreviewCard({ q }: { q: PreviewQ }) {
+  return (
+    <div className="card">
+      <RichText text={q.stem} packId="" className="q-stem" />
+      {q.options?.length ? (
+        <div className="options" style={{ marginTop: 10 }}>
+          {q.options.map((o) => (
+            <div key={o.k} className="ai-opt">
+              <b>{o.k}</b>
+              <RichText text={o.v} packId="" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="ai-answer">
+        <span className="ai-answer-label">答案</span>
+        <span className="ai-answer-body">
+          {q.answer?.length ? (
+            <RichText text={q.answer.join(' / ')} packId="" />
+          ) : q.blanks?.length ? (
+            <span>
+              {q.blanks.map((b, i) => (
+                <span key={i}>
+                  {i > 0 ? ' / ' : ''}
+                  <RichText text={b.join(' 或 ')} packId="" />
+                </span>
+              ))}
+            </span>
+          ) : q.refAnswer ? (
+            <RichText text={q.refAnswer.slice(0, 200) + (q.refAnswer.length > 200 ? '…' : '')} packId="" />
+          ) : (
+            <span className="muted">（未给出答案）</span>
+          )}
+        </span>
+      </div>
+      {q.refAnswer ? (
+        <div className="ai-line">
+          <span className="muted">解答</span>
+          <RichText text={q.refAnswer} packId="" />
+        </div>
+      ) : null}
+      {q.analysis ? (
+        <div className="ai-line">
+          <span className="muted">解析</span>
+          <RichText text={q.analysis} packId="" />
+        </div>
+      ) : null}
     </div>
   );
 }

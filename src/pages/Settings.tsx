@@ -14,6 +14,7 @@ export default function Settings() {
   const [aiKey, setAiKey] = useState('');
   const [aiModel, setAiModel] = useState('deepseek-flash');
   const [aiThinking, setAiThinking] = useState(true);
+  const [aiGenAnswer, setAiGenAnswer] = useState(false);
   const [saved, setSaved] = useState(false);
   const [msg, setMsg] = useState('');
   const [loadingTest, setLoadingTest] = useState(false);
@@ -30,6 +31,7 @@ export default function Settings() {
       setAiKey(ai.apiKey);
       setAiModel(ai.model);
       setAiThinking(ai.thinking !== false);
+      setAiGenAnswer(!!ai.genAnswer);
     }
   }, []);
 
@@ -224,6 +226,24 @@ export default function Settings() {
           style={{ marginTop: 12, padding: '10px 0', borderTop: '1px solid var(--border)', cursor: 'pointer' }}
         >
           <span>
+            <span style={{ fontWeight: 600 }}>录入时生成答案解析（默认关）</span>
+            <span className="muted" style={{ display: 'block', marginTop: 3, fontSize: 12.5, lineHeight: 1.6 }}>
+              关闭时只抄原文、不做题，快很多；开启后 AI 会补答案和解析（消耗更多 token 和时间）
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={aiGenAnswer}
+            onChange={(e) => setAiGenAnswer(e.target.checked)}
+            style={{ width: 20, height: 20, accentColor: 'var(--primary)', flex: '0 0 auto' }}
+          />
+        </label>
+
+        <label
+          className="row between"
+          style={{ marginTop: 12, padding: '10px 0', borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+        >
+          <span>
             <span style={{ fontWeight: 600 }}>思考模式（默认开）</span>
             <span className="muted" style={{ display: 'block', marginTop: 3, fontSize: 12.5, lineHeight: 1.6 }}>
               开启后 AI 先思考再出题，识图和算式质量更好；关闭则直出，更快但准确率下降
@@ -241,7 +261,7 @@ export default function Settings() {
           className="btn primary block"
           style={{ marginTop: 12 }}
           onClick={async () => {
-            await saveAIConfig({ baseUrl: aiBase, apiKey: aiKey, model: aiModel, thinking: aiThinking });
+            await saveAIConfig({ baseUrl: aiBase, apiKey: aiKey, model: aiModel, thinking: aiThinking, genAnswer: aiGenAnswer });
             setMsg('AI 配置已保存');
             setTimeout(() => setMsg(''), 1800);
           }}

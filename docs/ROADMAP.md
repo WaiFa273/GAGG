@@ -128,3 +128,11 @@
   - 备选简化：不存字段，去重时若题干相似但答案或数字不同就不标（判定不稳，先记着）。
 - 背诵模式的填空多空支持（现在只读第一个输入框）
 - 分享 / 导入 .gagg 时的版本兼容检查（新版本字段）
+- **题库 ID（pack.id）要不要做编辑界面（待定）**：改 id 要迁移 questions.packId / groups.packId /
+  images 的 key 前缀（`${packId}:name`）/ stats.packId / sessions.packId，还要动路由和已导出的 .gagg，
+  成本高、收益低；倾向于**不做通用编辑**（标题可改就够了）。真要做就只能是「一次性改 ID」迁移 + 二次确认。
+- **工具包（gagg-ingest）反向同步新功能**：App 侧每加字段/能力，得回头同步到 `tools/` 和
+  `gagg-ingest` 压缩包，发版时确认两边 schema 一致：
+  - 新字段（如 `dupExempt`）要进 `docs/question.schema.json`、`validate.mjs`、`gagg-tool.mjs`、`INGEST.md`
+  - 检查 App 侧已有但工具未必有的：difficulty、分组 title、多图 markdown、图片目录
+  - 每次重打 zip（`node tools/make-dist.mjs`）并随 Release 一起更新

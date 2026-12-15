@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   DEFAULT_GROUP_TITLE,
@@ -9,11 +9,34 @@ import {
   moveQuestionToGroup,
   sortGroups,
 } from '../core/db';
+import { fileToDataUrl, refineQuestion } from '../core/ai';
+import { findDuplicates } from '../core/dedup';
 import { DIFF_LABEL, type Group, type Question } from '../core/types';
 import { QuestionFields } from '../ui/QuestionFields';
 import { PreviewCard } from '../ui/PreviewCard';
+import { ImageBoxEditor } from '../ui/ImageBoxEditor';
 
 type GroupWithLabel = Group & { label: string };
+
+/** 按归一化坐标 [x,y,w,h] 裁剪 dataURL，返回新的 dataURL */
+async function cropDataUrl(dataUrl: string, box: number[]): Promise<string> {
+  const blob = await (await fetch(dataUrl)).blob();
+  const img = await createImageBitmap(blob);
+  const [x, y, w, h] = box;
+  const sx = Math.max(0, Math.min(1, x)) * img.width;
+  const sy = Math.max(0, Math.min(1, y)) * img.height;
+  const sw = Math.max(0.02, Math.min(1 - sx / img.width, w)) * img.width;
+  const sh = Math.max(0.02, Math.min(1 - sy / img.height, h)) * img.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(sw));
+  canvas.height = Math.max(1, Math.round(sh));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法裁剪图片');
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  img.close?.();
+  const out = canvas.toDataURL('image/jpeg', 0.9);
+  return out;
+}
 
 export default function QuestionEdit() {
   const { packId = '', qid = '' } = useParams();
@@ -30,7 +53,137 @@ export default function QuestionEdit() {
   const [msg, setMsg] = useState('');
   const [preview, setPreview] = useState(false);
 
+  // 疑似重复（和本题库其它题比，排除自己）
+  const [others, setOthers] = useState<Question[]>([]);
+
+  // 自定义图片编辑
+  const [imgUrls, setImgUrls] = useState<Record<string, string>>({});
+  const [imgTab, setImgTab] = useState(0);
+  const [cropBox, setCropBox] = useState<number[] | null>(null);
+  const [imgBusy, setImgBusy] = useState(false);
+
+  // 反馈给 AI
+  const [fbOpen, setFbOpen] = useState(false);
+  const [fbText, setFbText] = useState('');
+  const [fbImage, setFbImage] = useState<string | undefined>();
+  const [fbReason, setFbReason] = useState('');
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbErr, setFbErr] = useState('');
+  const fbImgRef = useRef<HTMLInputElement>(null);
+
   const isNew = qid === '__new__';
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const qs = await db.questions.where('packId').equals(packId).toArray();
+      if (alive) setOthers(qs.filter((x) => x.id !== qid));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [packId, qid]);
+
+  // 题干里引用的图片名 ![](img/xxx.jpg)
+  const imgNames = useMemo(() => {
+    const out: string[] = [];
+    for (const m of (q?.stem ?? '').matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) out.push(m[1].trim());
+    return out;
+  }, [q?.stem]);
+
+  // 加载图片 dataURL
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const add: Record<string, string> = {};
+      for (const name of imgNames) {
+        if (imgUrls[name]) continue;
+        const im = await db.images.get(`${packId}:${name}`);
+        if (!im?.blob) continue;
+        add[name] = await new Promise<string>((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result));
+          fr.onerror = () => rej(new Error('读取图片失败'));
+          fr.readAsDataURL(im.blob);
+        });
+      }
+      if (alive && Object.keys(add).length) setImgUrls((prev) => ({ ...prev, ...add }));
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imgNames, packId]);
+
+  const dupMatches = useMemo(() => {
+    if (!q || !q.stem.trim() || !others.length) return [];
+    const res = findDuplicates([q.stem], others)[0];
+    return res ? res.pack : [];
+  }, [q?.stem, others]);
+
+  async function applyCrop() {
+    if (!q || !cropBox || imgBusy) return;
+    const name = imgNames[Math.min(imgTab, Math.max(0, imgNames.length - 1))];
+    const url = imgUrls[name];
+    if (!name || !url) return;
+    setImgBusy(true);
+    try {
+      const cropped = await cropDataUrl(url, cropBox);
+      const blob = await (await fetch(cropped)).blob();
+      const newName = `img/${(q.id || qid).replace(/[^a-z0-9]/gi, '') || 'q'}-crop-${Date.now()}.jpg`;
+      await db.images.put({ key: `${packId}:${newName}`, packId, blob });
+      patch({ stem: q.stem.replace(`](${name})`, `](${newName})`) });
+      setImgUrls((prev) => ({ ...prev, [newName]: cropped }));
+      setCropBox(null);
+      setMsg('已裁剪并替换图片');
+      setTimeout(() => setMsg(''), 2000);
+    } catch {
+      setMsg('裁剪失败');
+      setTimeout(() => setMsg(''), 2000);
+    } finally {
+      setImgBusy(false);
+    }
+  }
+
+  function removeImage() {
+    if (!q) return;
+    const name = imgNames[Math.min(imgTab, Math.max(0, imgNames.length - 1))];
+    if (!name) return;
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('!\\[[^\\]]*\\]\\(\\s*' + esc + '\\s*\\)\\s*', 'g');
+    patch({ stem: q.stem.replace(re, '').trimEnd() });
+    setCropBox(null);
+    setImgTab(0);
+  }
+
+  async function sendFeedback() {
+    if (!q || fbBusy) return;
+    setFbBusy(true);
+    setFbErr('');
+    try {
+      await refineQuestion(
+        q,
+        fbText.trim(),
+        fbImage,
+        {
+          onFill: (field, value) => {
+            const ok = ['type', 'stem', 'options', 'answer', 'blanks', 'refAnswer', 'analysis', 'chapter', 'difficulty'];
+            if (ok.includes(field)) patch({ [field]: value } as Partial<Question>);
+          },
+          onReason: (t) => setFbReason((prev) => (prev + t).slice(-2000)),
+        },
+        `fb-${Date.now()}`,
+      );
+      setFbText('');
+      setFbImage(undefined);
+      setFbReason('');
+      setFbOpen(false);
+    } catch (e) {
+      setFbErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFbBusy(false);
+    }
+  }
 
   useEffect(() => {
     (async () => {
@@ -194,6 +347,12 @@ export default function QuestionEdit() {
 
       {preview ? (
         <>
+          {dupMatches.length > 0 && (
+            <div className="dup-banner" style={{ margin: '0 0 10px' }}>
+              疑似重复 · {dupMatches.length} 道相似：
+              {dupMatches.slice(0, 3).map((m) => `${m.item.id} ${Math.round(m.score * 100)}%`).join('、')}
+            </div>
+          )}
           {(q.chapter || q.difficulty) && (
             <div className="card">
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -323,7 +482,140 @@ export default function QuestionEdit() {
         </div>
       )}
 
+      <div className="card">
+        <div className="row between" style={{ marginBottom: 8 }}>
+          <div style={{ fontWeight: 600 }}>图片（{imgNames.length}）</div>
+          <button
+            className="btn ghost"
+            style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+            onClick={() => fileRef.current?.click()}
+          >
+            ＋ 添加图片
+          </button>
+        </div>
+        {imgNames.length > 0 && (
+          <div className="dup-tabs" style={{ padding: '0 0 8px' }}>
+            {imgNames.map((_, i) => (
+              <button
+                key={i}
+                className={`dup-tab ${Math.min(imgTab, imgNames.length - 1) === i ? 'active' : ''}`}
+                onClick={() => {
+                  setImgTab(i);
+                  setCropBox(null);
+                }}
+              >
+                图片 {i + 1}
+              </button>
+            ))}
+          </div>
+        )}
+        {imgNames.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+            这道题还没有图片，点右上角添加（插入到题干末尾）
+          </p>
+        ) : (
+          (() => {
+            const idx = Math.min(imgTab, imgNames.length - 1);
+            const url = imgUrls[imgNames[idx]];
+            return (
+              <>
+                {!url ? (
+                  <p className="muted" style={{ margin: 0 }}>
+                    图片加载中…
+                  </p>
+                ) : cropBox ? (
+                  <ImageBoxEditor src={url} box={cropBox} onChange={setCropBox} />
+                ) : (
+                  <div className="imgbox">
+                    <img src={url} alt="" draggable={false} />
+                  </div>
+                )}
+                <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  <button
+                    className={`btn ${cropBox ? 'active' : 'ghost'}`}
+                    style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+                    onClick={() => setCropBox(cropBox ? null : [0.1, 0.1, 0.8, 0.6])}
+                  >
+                    {cropBox ? '裁剪：开' : '裁剪：关'}
+                  </button>
+                  {cropBox && (
+                    <button
+                      className="btn primary"
+                      style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+                      disabled={imgBusy}
+                      onClick={() => void applyCrop()}
+                    >
+                      {imgBusy ? '裁剪中…' : '应用裁剪'}
+                    </button>
+                  )}
+                  <button
+                    className="btn ghost"
+                    style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+                    onClick={removeImage}
+                  >
+                    移出本题
+                  </button>
+                </div>
+              </>
+            );
+          })()
+        )}
+      </div>
+
+      <div className="card">
+        <button className="btn ghost block" onClick={() => setFbOpen(true)} disabled={fbBusy}>
+          {fbBusy ? 'AI 正在改…' : '对这道题反馈给 AI'}
+        </button>
+      </div>
       </>
+      )}
+
+      {fbOpen && (
+        <>
+          <div className="sheet-mask" onClick={() => !fbBusy && setFbOpen(false)} />
+          <div className="sheet">
+            <h3>反馈给 AI</h3>
+            <textarea
+              className="blank-input"
+              style={{ minHeight: 80, lineHeight: 1.7 }}
+              value={fbText}
+              onChange={(e) => setFbText(e.target.value)}
+              placeholder="如：答案错了，应该是 B；或：这题题干第二行应为 3x+1"
+              disabled={fbBusy}
+            />
+            <input
+              ref={fbImgRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) setFbImage(await fileToDataUrl(f));
+              }}
+            />
+            <div className="row" style={{ gap: 8, marginTop: 8 }}>
+              <button className="btn ghost" onClick={() => fbImgRef.current?.click()} disabled={fbBusy}>
+                {fbImage ? '换一张图' : '＋ 附图片'}
+              </button>
+              <button className="btn primary grow" onClick={() => void sendFeedback()} disabled={fbBusy}>
+                {fbBusy ? '修改中…' : '反馈'}
+              </button>
+            </div>
+            {fbReason && (
+              <div className="ai-reason" style={{ marginTop: 10 }}>
+                <div className="ai-reason-title">思考过程</div>
+                <div className="ai-reason-text">{fbReason}</div>
+              </div>
+            )}
+            {fbErr && <p style={{ color: 'var(--bad)', margin: '8px 0 0', fontSize: 12.5 }}>{fbErr}</p>}
+            {fbImage && (
+              <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+                已附图片
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {msg && (

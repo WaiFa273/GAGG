@@ -128,9 +128,11 @@
   - 备选简化：不存字段，去重时若题干相似但答案或数字不同就不标（判定不稳，先记着）。
 - 背诵模式的填空多空支持（现在只读第一个输入框）
 - 分享 / 导入 .gagg 时的版本兼容检查（新版本字段）
-- **题库 ID（pack.id）要不要做编辑界面（待定）**：改 id 要迁移 questions.packId / groups.packId /
+- **题库 ID（pack.id）**：不做改 ID 的编辑界面（改 id 要迁移 questions.packId / groups.packId /
   images 的 key 前缀（`${packId}:name`）/ stats.packId / sessions.packId，还要动路由和已导出的 .gagg，
-  成本高、收益低；倾向于**不做通用编辑**（标题可改就够了）。真要做就只能是「一次性改 ID」迁移 + 二次确认。
+  成本高、收益低）。**改为：新建科目时允许自定义输入 ID**（留空则沿用时间戳自动生成），
+  输入框旁提示「创建后不可更改」；校验：小写字母/数字/-/_，2~40 字符、字母数字开头、不与已有题库 ID 冲突；
+  输入时自动转小写。
 - **工具包（gagg-ingest）反向同步新功能**：App 侧每加字段/能力，得回头同步到 `tools/` 和
   `gagg-ingest` 压缩包，发版时确认两边 schema 一致：
   - 新字段（如 `dupExempt`）要进 `docs/question.schema.json`、`validate.mjs`、`gagg-tool.mjs`、`INGEST.md`

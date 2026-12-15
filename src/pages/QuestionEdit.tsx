@@ -252,6 +252,13 @@ export default function QuestionEdit() {
     setTimeout(() => setMsg(''), 2000);
   }
 
+  async function handleDelete() {
+    if (!q || isNew) return;
+    if (!window.confirm(`删除题目 ${q.id}？会从题库、分组和答题记录里移除，不可恢复。`)) return;
+    await deleteQuestionFromPack(packId, q.id);
+    nav(-1);
+  }
+
   async function save() {
     if (!q) return;
     if (!q.stem.trim()) {
@@ -590,6 +597,14 @@ export default function QuestionEdit() {
           {fbBusy ? 'AI 正在改…' : '对这道题反馈给 AI'}
         </button>
       </div>
+
+      {!isNew && (
+        <div className="card">
+          <button className="btn danger block" onClick={() => void handleDelete()}>
+            删除本题
+          </button>
+        </div>
+      )}
       </>
       )}
 

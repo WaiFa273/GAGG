@@ -860,6 +860,7 @@ function DetailPanel({
       ) : (
         <div className="ai-detail-body">
         {preview ? (
+          <>
           <div className="card">
             {(item.group || item.difficulty) && (
               <div className="row" style={{ gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
@@ -928,6 +929,12 @@ function DetailPanel({
               </div>
             ) : null}
           </div>
+          <div className="card">
+            <button className="btn danger block" onClick={onDeleteSelf}>
+              删除本题
+            </button>
+          </div>
+          </>
         ) : (
           <>
             <QuestionFields q={item} onPatch={onPatch} />
@@ -1101,6 +1108,12 @@ function DetailPanel({
             <div className="card">
               <button className="btn ghost block" onClick={() => setFbOpen(true)} disabled={fbBusy}>
                 {fbBusy ? 'AI 正在改…' : '对这道题反馈给 AI'}
+              </button>
+            </div>
+
+            <div className="card">
+              <button className="btn danger block" onClick={onDeleteSelf}>
+                删除本题
               </button>
             </div>
           </>

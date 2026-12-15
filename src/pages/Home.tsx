@@ -15,13 +15,27 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newId, setNewId] = useState('');
+  const [newErr, setNewErr] = useState('');
   const [newSize, setNewSize] = useState(20);
 
   async function createPack() {
     const name = newName.trim();
     if (!name) return;
-    // 用时间戳生成稳定 id，中文名不必强行转拼音
-    const id = `p-${Date.now().toString(36)}`;
+    const custom = newId.trim().toLowerCase();
+    if (custom) {
+      if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(custom)) {
+        setNewErr('ID 只能用小写字母、数字、- 和 _，2~40 个字符，且以字母或数字开头');
+        return;
+      }
+      const exists = await db.packs.get(custom);
+      if (exists) {
+        setNewErr(`ID「${custom}」已被题库《${exists.title}》占用`);
+        return;
+      }
+    }
+    // 留空就用时间戳生成 id，中文名不必强行转拼音
+    const id = custom || `p-${Date.now().toString(36)}`;
     const size = Math.max(1, Math.floor(newSize) || 20);
     const pack: Pack = {
       id,
@@ -37,6 +51,8 @@ export default function Home() {
     await getOrCreateDefaultGroup(id);
     setNewOpen(false);
     setNewName('');
+    setNewId('');
+    setNewErr('');
     setNewSize(20);
     nav(`/course/${id}`);
   }
@@ -173,6 +189,28 @@ export default function Home() {
               autoFocus
               onChange={(e) => setNewName(e.target.value)}
             />
+            <div className="muted" style={{ marginTop: 12, marginBottom: 6 }}>
+              题库 ID（可选，创建后不可更改）
+            </div>
+            <input
+              className="blank-input mono-num"
+              placeholder="留空自动生成，如 data-structures"
+              value={newId}
+              maxLength={40}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(e) => {
+                setNewId(e.target.value.toLowerCase());
+                setNewErr('');
+              }}
+            />
+            <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+              只能用小写字母、数字、- 和 _；创建后不可更改
+            </p>
+            {newErr && (
+              <p style={{ color: 'var(--bad)', margin: '6px 0 0', fontSize: 12.5 }}>{newErr}</p>
+            )}
             <div className="muted" style={{ marginTop: 12, marginBottom: 6 }}>
               每组题数
             </div>
